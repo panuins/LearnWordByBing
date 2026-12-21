@@ -19,7 +19,7 @@ std::string toUtf8(const QString& value) {
 }  // namespace
 
 WordAdapter::WordAdapter(QObject* parent)
-    : QObject(parent), m_context(this), m_service(m_context) {}
+    : QObject(parent), m_service(m_context) {}
 
 QString WordAdapter::initializationError() const {
     return fromUtf8(m_service.initializationError());

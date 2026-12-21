@@ -12,6 +12,9 @@ add_executable(desktop WIN32
     ui/main_window.cpp
     ui/main_window.ui
     resources/resources.qrc
+    adapter/qt_platform.h adapter/word_adapter.h
+    ui/main_window.h
+    crash_dump.h
 )
 set_target_properties(desktop PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"

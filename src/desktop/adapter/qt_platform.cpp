@@ -66,10 +66,9 @@ void QtHttpClient::download(const std::string& url, const std::string& targetPat
     });
 }
 
-QtPlatformContext::QtPlatformContext(QObject* parent)
-    : QObject(parent),
-      m_appDataDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)),
-      m_httpClient(this) {
+QtPlatformContext::QtPlatformContext()
+    : m_appDataDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)),
+      m_httpClient() {
     QDir().mkpath(m_appDataDir);
 }
 

@@ -27,9 +27,9 @@ private:
     QNetworkAccessManager m_manager;
 };
 
-class QtPlatformContext : public QObject, public WordHelper::PlatformContext {
+class QtPlatformContext : public WordHelper::PlatformContext {
 public:
-    explicit QtPlatformContext(QObject* parent = nullptr);
+    QtPlatformContext();
 
     std::string cacheDbPath() const override;
     std::string userDataDbPath() const override;
