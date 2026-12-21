@@ -2,7 +2,9 @@
 
 #include <QListWidgetItem>
 #include <QMessageBox>
+#include <QStandardPaths>
 #include <QStatusBar>
+#include <QUrl>
 #include <QWebEngineSettings>
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
@@ -13,11 +15,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         QMessageBox::warning(this, tr("初始化失败"), m_adapter->initializationError());
     }
 
-    // 内容仅用于显示，禁用脚本与远程图片自动加载。
-    lookupContentView->settings()->setAttribute(QWebEngineSettings::JavascriptEnabled, false);
-    lookupContentView->settings()->setAttribute(QWebEngineSettings::AutoLoadImages, false);
-    reviewContentView->settings()->setAttribute(QWebEngineSettings::JavascriptEnabled, false);
-    reviewContentView->settings()->setAttribute(QWebEngineSettings::AutoLoadImages, false);
+    // 内容仅用于显示，禁用脚本与远程图片自动加载；允许本地音频文件与远程音频回退。
+    const auto configureView = [](QWebEngineView* view) {
+        auto* settings = view->settings();
+        settings->setAttribute(QWebEngineSettings::JavascriptEnabled, false);
+        settings->setAttribute(QWebEngineSettings::AutoLoadImages, false);
+        settings->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, true);
+        settings->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, true);
+    };
+    configureView(lookupContentView);
+    configureView(reviewContentView);
     reviewSplitter->setStretchFactor(0, 1);
     reviewSplitter->setStretchFactor(1, 3);
 
@@ -116,7 +123,9 @@ void MainWindow::onLookupFinished(const QString& word, const QString& html,
     }
     lookupNoteEdit->setPlainText(note);
     if (!html.isEmpty()) {
-        lookupContentView->setHtml(html);
+        const QUrl baseUrl = QUrl::fromLocalFile(
+            QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/"));
+        lookupContentView->setHtml(html, baseUrl);
     }
     statusBar()->showMessage(error.isEmpty() ? tr("查询完成") : error);
 }
@@ -153,10 +162,12 @@ void MainWindow::showReviewRow(int row) {
     }
     reviewWordLabel->setText(tr("正在复习：%1").arg(m_reviewWords[row]));
     reviewNoteEdit->setPlainText(m_reviewNotes.value(row));
+    const QUrl baseUrl = QUrl::fromLocalFile(
+        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/"));
     if (row < m_reviewHtmls.size() && !m_reviewHtmls[row].isEmpty()) {
-        reviewContentView->setHtml(m_reviewHtmls[row]);
+        reviewContentView->setHtml(m_reviewHtmls[row], baseUrl);
     } else {
-        reviewContentView->setHtml(QString());
+        reviewContentView->setHtml(QString(), baseUrl);
         statusBar()->showMessage(tr("该单词没有本地缓存"));
     }
 }

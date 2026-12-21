@@ -44,8 +44,12 @@ class MainActivity : AppCompatActivity() {
             loadsImagesAutomatically = false
             blockNetworkImage = true
             allowFileAccess = true
+            allowContentAccess = true
             @Suppress("DEPRECATION")
             allowFileAccessFromFileURLs = true
+            // 页面基址为 file://，音频未缓存时会回退到 https://www.bing.com；需允许混合内容才能播放远程音频。
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            mediaPlaybackRequiresUserGesture = false
             setCacheMode(WebSettings.LOAD_NO_CACHE)
         }
         webView.loadDataWithBaseURL(
