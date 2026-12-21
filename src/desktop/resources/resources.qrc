@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/lwwb">
+        <file alias="arrow.png">../../../resources/arrow.png</file>
+        <file alias="phonetic.png">../../../resources/phonetic.png</file>
+    </qresource>
+</RCC>

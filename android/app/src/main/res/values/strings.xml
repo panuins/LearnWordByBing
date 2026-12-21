@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">learnWordsByBing</string>
+    <string name="word_hint">输入单词</string>
+    <string name="lookup">查询</string>
+    <string name="refresh">刷新</string>
+    <string name="note_label">个人注解</string>
+    <string name="save_note">保存注解</string>
+    <string name="review_good">复习完成（记住）</string>
+    <string name="refresh_review">刷新复习列表</string>
+    <string name="status_hint">准备就绪</string>
+    <string name="select_review_word">请选择一个待复习单词</string>
+    <string name="no_local_cache">该单词没有本地缓存</string>
+</resources>

@@ -1,0 +1,50 @@
+# 构建产物与二进制文件
+build/
+build-*/
+*.so
+*.a
+*.o
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.log
+
+# android
+android/.gradle/
+android/app/build/
+android/local.properties
+*.apk
+*.ap_
+*.aab
+*.aar
+*.dex
+*.class
+*.so
+
+# Gradle 缓存与本地配置
+.gradle/
+local.properties
+**/local.properties
+
+# IDE 配置（Android Studio / IntelliJ IDEA）
+.idea/
+*.iml
+*.ipr
+*.iws
+.kotlin
+.navigation/
+
+# 本地日志与临时文件
+*.log
+*.hprof
+captures/
+.cxx/
+.externalNativeBuild/
+
+# IDE / 系统文件
+.qtcreator
+.vscode/
+*.user
+.DS_Store
+Thumbs.db

@@ -1,0 +1,244 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QMainWindow" name="MainWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>980</width>
+    <height>760</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>learnWordsByBing</string>
+  </property>
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QVBoxLayout" name="verticalLayout_root">
+    <item>
+     <widget class="QTabWidget" name="tabWidget">
+      <property name="currentIndex">
+       <number>0</number>
+      </property>
+      <widget class="QWidget" name="tabLookup">
+       <attribute name="title">
+        <string>查词</string>
+       </attribute>
+       <layout class="QVBoxLayout" name="verticalLayout_lookup">
+        <item>
+         <layout class="QHBoxLayout" name="searchLayout">
+          <item>
+           <widget class="QLineEdit" name="wordEdit">
+            <property name="placeholderText">
+             <string>输入单词</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="lookupButton">
+            <property name="text">
+             <string>查询</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="refreshButton">
+            <property name="text">
+             <string>刷新</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <widget class="QWebEngineView" name="lookupContentView" native="true">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Preferred" vsizetype="Expanding">
+            <horstretch>0</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="lookupNoteLabel">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+            <horstretch>0</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+          <property name="text">
+           <string>个人注解</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPlainTextEdit" name="lookupNoteEdit">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
+            <horstretch>0</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+          <property name="maximumSize">
+           <size>
+            <width>16777215</width>
+            <height>120</height>
+           </size>
+          </property>
+          <property name="placeholderText">
+           <string>在这里记录这个单词的个人注解...</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="lookupActionLayout">
+          <item>
+           <widget class="QPushButton" name="saveLookupNoteButton">
+            <property name="text">
+             <string>保存注解</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="lookupSpacer">
+            <property name="orientation">
+             <enum>Qt::Orientation::Horizontal</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>40</width>
+              <height>20</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </item>
+       </layout>
+      </widget>
+      <widget class="QWidget" name="tabReview">
+       <attribute name="title">
+        <string>背单词</string>
+       </attribute>
+       <layout class="QVBoxLayout" name="verticalLayout_review">
+        <item>
+         <widget class="QSplitter" name="reviewSplitter">
+          <property name="orientation">
+           <enum>Qt::Orientation::Horizontal</enum>
+          </property>
+          <widget class="QWidget" name="reviewLeftPane">
+           <layout class="QVBoxLayout" name="verticalLayout_reviewLeft">
+            <item>
+             <widget class="QLabel" name="reviewListLabel">
+              <property name="text">
+               <string>待复习</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QListWidget" name="reviewListWidget"/>
+            </item>
+            <item>
+             <widget class="QPushButton" name="refreshReviewButton">
+              <property name="text">
+               <string>刷新复习列表</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+          <widget class="QWidget" name="reviewRightPane">
+           <layout class="QVBoxLayout" name="verticalLayout_reviewRight">
+            <item>
+             <widget class="QLabel" name="reviewWordLabel">
+              <property name="text">
+               <string>请选择一个待复习单词</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QWebEngineView" name="reviewContentView" native="true"/>
+            </item>
+            <item>
+             <widget class="QLabel" name="reviewNoteLabel">
+              <property name="text">
+               <string>个人注解（可编辑）</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPlainTextEdit" name="reviewNoteEdit">
+              <property name="maximumSize">
+               <size>
+                <width>16777215</width>
+                <height>120</height>
+               </size>
+              </property>
+              <property name="placeholderText">
+               <string>复习时可以补充或修改注解...</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="reviewActionLayout">
+              <item>
+               <widget class="QPushButton" name="saveReviewNoteButton">
+                <property name="text">
+                 <string>保存注解</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="reviewAgainButton">
+                <property name="text">
+                 <string>忘记了</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="reviewHardButton">
+                <property name="text">
+                 <string>模糊</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="reviewGoodButton">
+                <property name="text">
+                 <string>记住了</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="reviewEasyButton">
+                <property name="text">
+                 <string>很熟悉</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </widget>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </widget>
+    </item>
+   </layout>
+  </widget>
+  <widget class="QStatusBar" name="statusbar"/>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>QWebEngineView</class>
+   <extends>QWidget</extends>
+   <header location="global">QWebEngineView</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

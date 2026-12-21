@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Lwwb" parent="Theme.AppCompat.Light.DarkActionBar">
+        <item name="colorPrimary">#2672B8</item>
+        <item name="colorPrimaryDark">#1B5286</item>
+        <item name="colorAccent">#2672B8</item>
+    </style>
+</resources>

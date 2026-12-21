@@ -1,0 +1,19 @@
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network WebEngineWidgets)
+
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTOUIC ON)
+set(CMAKE_AUTORCC ON)
+
+add_executable(desktop WIN32
+    main.cpp
+    adapter/qt_platform.cpp
+    adapter/word_adapter.cpp
+    ui/main_window.cpp
+    ui/main_window.ui
+    resources/resources.qrc
+)
+target_include_directories(desktop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(desktop PRIVATE
+    Qt6::Core Qt6::Widgets Qt6::Network Qt6::WebEngineWidgets
+    core
+)
