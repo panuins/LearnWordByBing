@@ -11,7 +11,11 @@ struct ParsedPage {
     bool valid = false;
     std::string word;
     std::vector<Phonetic> phonetics;
+    std::vector<WordForm> forms;
     std::vector<Definition> definitions;
+    std::string synonym;
+    std::string antonym;
+    std::string collocation;
     std::string examples;
     std::string error;
 };

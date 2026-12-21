@@ -21,7 +21,7 @@ std::string bingSearchUrl(const std::string& word) {
 }
 
 std::string phoneticFilePath(const PlatformContext& context, const std::string& word) {
-    return joinPath(context.phoneticsDir(), sha256Hex(word) + ".json");
+    return joinPath(context.phoneticsDir(), word + ".json");
 }
 
 std::vector<std::pair<std::string, std::string>> requestHeaders() {
@@ -35,6 +35,14 @@ json definitionsToJson(const std::vector<Definition>& definitions) {
     json array = json::array();
     for (const Definition& item : definitions) {
         array.push_back({{"name", item.name}, {"definition", item.definition}});
+    }
+    return array;
+}
+
+json formsToJson(const std::vector<WordForm>& forms) {
+    json array = json::array();
+    for (const WordForm& item : forms) {
+        array.push_back({{"name", item.name}, {"word", item.word}});
     }
     return array;
 }
@@ -144,8 +152,10 @@ void WordService::lookup(
                            &phoneticsError)) {
                 context_.log(LogLevel::Warning, "音标文件写入失败：" + phoneticsError);
             }
-            if (!cacheDb_.upsertWord(word, definitionsToJson(page.definitions).dump(),
-                                     page.examples, requestedAt, &error)) {
+            if (!cacheDb_.upsertWord(word, formsToJson(page.forms).dump(), page.synonym,
+                                     page.antonym, page.collocation,
+                                     definitionsToJson(page.definitions).dump(), page.examples,
+                                     requestedAt, &error)) {
                 callback(std::nullopt, "写入缓存失败：" + error);
                 return;
             }
@@ -168,8 +178,22 @@ std::optional<WordEntry> WordService::loadEntry(const std::string& word,
     }
     WordEntry entry;
     entry.word = word;
+    entry.synonym = record.synonym;
+    entry.antonym = record.antonym;
+    entry.collocation = record.collocation;
     entry.examples = record.examples;
     entry.tick = record.tick;
+    try {
+        const json saved = json::parse(record.form.empty() ? "[]" : record.form);
+        for (const auto& item : saved) {
+            WordForm form;
+            form.name = item.value("name", "");
+            form.word = item.value("word", "");
+            entry.forms.push_back(form);
+        }
+    } catch (const json::exception&) {
+        context_.log(LogLevel::Warning, "词形缓存损坏：" + word);
+    }
     try {
         const json saved = json::parse(record.definitions);
         for (const auto& item : saved) {

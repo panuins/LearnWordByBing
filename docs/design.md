@@ -163,7 +163,7 @@ public:
 | 文件/目录 | 用途 | 可重建 |
 | --- | --- | --- |
 | `cache.db` | 释义、例句缓存与请求日期记录 | 是，可重新抓取 |
-| `<phoneticsDir>/<sha256(word)>.json` | 音标文本缓存（US/UK 音标 + 音频 blob 参数） | 是，随缓存重建 |
+| `<phoneticsDir>/<word>.json` | 音标文本缓存（US/UK 音标 + 音频 blob 参数） | 是，随缓存重建 |
 | `<audioCacheDir>/<word>_US.mp3` / `<word>_UK.mp3` | 音标音频缓存（自动下载、存在即复用） | 是，随缓存重建 |
 | `userdata.db` | 注解及其元数据、复习计划、复习记录 | 否，不得因缓存重建丢失 |
 
@@ -176,11 +176,15 @@ public:
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `word` | `TEXT` | 主键，记录单词（规范化为小写） |
-| `definitions` | `TEXT` | 词性、释义等明细，JSON 格式，见 5.3 |
+| `form` | `TEXT` | 单词的其它形态，JSON 格式，见 5.3 |
+| `synonym` | `TEXT` | 同义词，HTML 格式 |
+| `antonym` | `TEXT` | 反义词，HTML 格式 |
+| `collocation` | `TEXT` | 搭配（Coll.），HTML 格式 |
+| `definitions` | `TEXT` | 词性、释义等明细，JSON 格式，见 5.4 |
 | `examples` | `TEXT` | 例句，HTML 格式 |
 | `tick` | `TEXT` | 最后更新日期（ISO 8601 UTC） |
 
-> 原设计中的 `phonetic_symbol` 列已按新缓存策略移除：音标文本改为 JSON 文件存储（见 5.4）。
+> 原设计中的 `phonetic_symbol` 列已按新缓存策略移除：音标文本改为 JSON 文件存储（见 5.5）。
 
 **`request_log` 表**（新增，用于"同一天同一单词只请求一次"）：
 
@@ -194,11 +198,15 @@ public:
 
 **`version` 表**：单行单列 `version INTEGER NOT NULL`，仅记录数据库版本号。
 
-建表语句（版本 1）：
+建表语句（版本 4）：
 
 ```sql
 CREATE TABLE IF NOT EXISTS words (
     word        TEXT PRIMARY KEY NOT NULL,
+    form        TEXT NOT NULL DEFAULT '[]',
+    synonym     TEXT NOT NULL DEFAULT '',
+    antonym     TEXT NOT NULL DEFAULT '',
+    collocation TEXT NOT NULL DEFAULT '',
     definitions TEXT NOT NULL DEFAULT '[]',
     examples    TEXT NOT NULL DEFAULT '',
     tick        TEXT NOT NULL
@@ -218,7 +226,40 @@ CREATE TABLE IF NOT EXISTS version (
 INSERT INTO version(version) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM version);
 ```
 
-### 5.3 `definitions` JSON 与 `examples`
+> 版本 2 迁移对旧库（版本 1）追加 `form`、`synonym`、`antonym` 三列；版本 3 追加 `collocation` 列；版本 4 仅用于触发一次缓存刷新。`ALTER TABLE` 前用 `PRAGMA table_info(words)` 判断是否已存在，保证逐版本升级与重复打开数据库时幂等。升级时会清空 `cache.db` 中可重建的 `words`/`request_log`，以便下次查询按新解析规则重新抓取；`userdata.db` 中的注解与复习数据不受影响。
+
+### 5.3 `form` JSON
+
+`form` 为 JSON 数组，元素结构：
+
+```json
+[
+  {
+    "name": "Simple Present:",
+    "word": "goes"
+  },
+  {
+    "name": "Present Participle:",
+    "word": "going"
+  },
+  {
+    "name": "Past Tense:",
+    "word": "went"
+  },
+  {
+    "name": "Past Participle:",
+    "word": "gone"
+  }
+]
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `name` | 形态名 |
+| `word` | 单词 |
+
+
+### 5.4 `definitions` JSON 与 `examples`
 
 `definitions` 为 JSON 数组，元素结构：
 
@@ -238,7 +279,7 @@ INSERT INTO version(version) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM version);
 
 `examples` 直接存例句区块 HTML 片段。两者在渲染前都要经过白名单过滤（见第 6 节）。
 
-### 5.4 `userdata.db` 结构（定稿）
+### 5.5 `userdata.db` 结构（定稿）
 
 不记录收藏、查询次数、查询时间；只有用户写注解时才创建/更新 `word_meta` 行（注解清空时删除该行）。
 
@@ -263,7 +304,7 @@ INSERT INTO version(version) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM version);
 
 跨库逻辑关联：`word_meta` / `review_plan` 中的单词应存在于 `cache.db.words`；跨库无物理外键，由业务层保证。`cache.db` 重建后用户数据按单词保留，复习计划不丢失。
 
-### 5.5 迁移策略
+### 5.6 迁移策略
 
 1. 打开数据库读取 `version` 表当前版本；低于目标版本时在事务中依次执行升级 SQL（只增不删，使用 `IF NOT EXISTS`）。
 2. 更新 `version` 后提交；失败回滚并报错。
@@ -272,7 +313,7 @@ INSERT INTO version(version) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM version);
 
 ## 6. HTML 渲染与显示
 
-core/render 把 `WordEntry` 渲染为一个完整 HTML 文档：单词标题、US/UK 音标文件与 `<audio controls src="...">` 播放入口、释义、例句。两端加载同一份 HTML，保证展示一致。
+core/render 把 `WordEntry` 渲染为一个完整 HTML 文档：单词标题、US/UK 音标文件与 `<audio controls src="...">` 播放入口、词形（`form`）、释义、搭配（`collocation`）、同义词、反义词、例句。两端加载同一份 HTML，保证展示一致。
 
 安全过滤（core 内统一处理）：
 

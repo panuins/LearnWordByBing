@@ -1,8 +1,10 @@
 #include <QApplication>
 
+#include "crash_dump.h"
 #include "ui/main_window.h"
 
 int main(int argc, char* argv[]) {
+    DesktopCrashDump::install();
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("learnWordsByBing"));
 

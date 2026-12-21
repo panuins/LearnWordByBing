@@ -35,6 +35,14 @@ TEST(Render, SanitizesAndGeneratesDocument) {
         "<script>alert(1)</script><img src=x onerror=alert(2)>"
         "<a href=\"https://evil.example\" onclick=\"bad()\">玉</a>";
     entry.definitions.push_back(definition);
+    WordForm plural;
+    plural.name = "Plural Form:";
+    plural.word = "jades";
+    entry.forms.push_back(plural);
+    entry.synonym = "<div onclick=\"x()\"><a href=\"https://evil.example\">gem</a></div>";
+    entry.antonym = "<script>alert(3)</script><div>stone</div>";
+    entry.collocation =
+        "<div onclick=\"x()\"><a href=\"https://evil.example\">peel potato</a></div>";
     entry.examples = "<div onclick=\"x()\">You are <b>jade</b>.</div>";
 
     const std::string html = renderHtml(entry, platform);
@@ -42,11 +50,21 @@ TEST(Render, SanitizesAndGeneratesDocument) {
     EXPECT_TRUE(contains(html, "<h1>jade</h1>"));
     EXPECT_TRUE(contains(html, "[dʒeɪd]"));
     EXPECT_TRUE(contains(html, "https://www.bing.com/dict/mediamp3?blob=x.mp3"));
+    EXPECT_TRUE(contains(html, "<h2>Word Forms</h2>"));
+    EXPECT_TRUE(contains(html, "Plural Form:"));
+    EXPECT_TRUE(contains(html, "jades"));
+    EXPECT_TRUE(contains(html, "<h2>Synonym</h2>"));
+    EXPECT_TRUE(contains(html, "gem"));
+    EXPECT_TRUE(contains(html, "<h2>Antonym</h2>"));
+    EXPECT_TRUE(contains(html, "stone"));
+    EXPECT_TRUE(contains(html, "<h2>Collocations</h2>"));
+    EXPECT_TRUE(contains(html, "peel potato"));
     EXPECT_FALSE(contains(html, "<script"));
     EXPECT_FALSE(contains(html, "<img"));
     EXPECT_FALSE(contains(html, "onclick"));
     EXPECT_FALSE(contains(html, "href="));
     EXPECT_FALSE(contains(html, "alert("));
+    EXPECT_FALSE(contains(html, "evil.example"));
 }
 
 TEST(Render, PrefersCachedAudio) {

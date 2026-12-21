@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gumbo.h>
@@ -260,6 +261,64 @@ void parseDefinitions(const std::string& html, const GumboNode* root, ParsedPage
     }
 }
 
+// 形态名统一以英文冒号结尾（页面里可能使用全角冒号）。
+std::string formName(const std::string& text) {
+    std::string name = trim(text);
+    // 全角冒号是 UTF-8 三字节，不能按单个 char 比较。
+    const std::string fullWidthColon = "\xEF\xBC\x9A";
+    if (name.size() >= fullWidthColon.size() &&
+        name.compare(name.size() - fullWidthColon.size(), fullWidthColon.size(),
+                     fullWidthColon) == 0) {
+        name.replace(name.size() - fullWidthColon.size(), fullWidthColon.size(), ":");
+    }
+    if (!name.empty() && name.back() != ':') {
+        name += ':';
+    }
+    return name;
+}
+
+// hd_if 中依次出现“形态名 span + 对应单词 a”，成对提取为 form 列表。
+void parseForms(const GumboNode* root, ParsedPage* page) {
+    std::vector<const GumboNode*> blocks;
+    collectByClass(root, "hd_if", &blocks);
+    for (const GumboNode* block : blocks) {
+        if (block->type != GUMBO_NODE_ELEMENT) {
+            continue;
+        }
+        std::vector<WordForm> forms;
+        std::string pendingName;
+        const GumboVector* children = &block->v.element.children;
+        for (size_t i = 0; i < children->length; ++i) {
+            const GumboNode* child = static_cast<const GumboNode*>(children->data[i]);
+            if (child->type != GUMBO_NODE_ELEMENT) {
+                continue;
+            }
+            if (child->v.element.tag == GUMBO_TAG_SPAN && hasClass(child, "b_primtxt")) {
+                pendingName = formName(nodeText(child));
+            } else if (child->v.element.tag == GUMBO_TAG_A && !pendingName.empty()) {
+                WordForm form;
+                form.name = pendingName;
+                form.word = trim(nodeText(child));
+                pendingName.clear();
+                if (!form.word.empty()) {
+                    forms.push_back(form);
+                }
+            }
+        }
+        if (!forms.empty()) {
+            page->forms = std::move(forms);
+            return;
+        }
+    }
+}
+
+// synoid/antoid/colid 的内容区直接存经过白名单过滤的 HTML 片段。
+std::string sectionHtml(const std::string& html, const GumboNode* root,
+                        const std::string& id) {
+    const GumboNode* container = findById(root, id);
+    return sanitizeHtmlFragment(innerHtml(html, container));
+}
+
 void parseExamples(const std::string& html, const GumboNode* root, ParsedPage* page) {
     const GumboNode* container = findById(root, "sentenceSeg");
     if (container == nullptr) {
@@ -326,6 +385,10 @@ ParsedPage parseBingDictHtml(const std::string& html) {
         appendPhonetic(&page, "UK", ukText[0], findById(root, "bigaud_uk"));
     }
 
+    parseForms(root, &page);
+    page.synonym = sectionHtml(html, root, "synoid");
+    page.antonym = sectionHtml(html, root, "antoid");
+    page.collocation = sectionHtml(html, root, "colid");
     parseDefinitions(html, root, &page);
     parseExamples(html, root, &page);
 
@@ -333,9 +396,11 @@ ParsedPage parseBingDictHtml(const std::string& html) {
 
     page.valid = !page.word.empty() &&
                  (!page.definitions.empty() || !page.examples.empty() ||
-                  !page.phonetics.empty());
+                  !page.phonetics.empty() || !page.forms.empty() ||
+                  !page.synonym.empty() || !page.antonym.empty() ||
+                   !page.collocation.empty());
     if (!page.valid && page.error.empty()) {
-        page.error = "未找到词头、音标、释义或例句";
+        page.error = "未找到词头、音标、词形、释义、例句或搭配等内容";
     }
     return page;
 }

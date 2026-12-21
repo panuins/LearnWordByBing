@@ -19,11 +19,20 @@ struct Definition {
     std::string definition;  // 经过白名单过滤的 HTML 片段
 };
 
+struct WordForm {
+    std::string name;  // 形态名，如 "Plural Form:"
+    std::string word;  // 对应形态，如 "jades"
+};
+
 struct WordEntry {
     std::string word;
     std::vector<Phonetic> phoneticSymbols;
+    std::vector<WordForm> forms;
     std::vector<Definition> definitions;
-    std::string examples;  // 经过白名单过滤的 HTML 片段
+    std::string synonym;      // 同义词，经过白名单过滤的 HTML 片段
+    std::string antonym;      // 反义词，经过白名单过滤的 HTML 片段
+    std::string collocation;  // 搭配（Coll.），经过白名单过滤的 HTML 片段
+    std::string examples;     // 经过白名单过滤的 HTML 片段
     std::string tick;      // 最后更新日期（ISO 8601 UTC）
 };
 
