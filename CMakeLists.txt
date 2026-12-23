@@ -41,5 +41,6 @@ add_custom_target(samples SOURCES
   samples/potato.html
   samples/potatoes.html
   samples/lofty.html
+  samples/combination.html
   samples/jade_har.json
 )

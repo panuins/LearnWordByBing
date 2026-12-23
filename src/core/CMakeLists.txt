@@ -22,12 +22,14 @@ add_library(core STATIC
     src/database/user_db.cpp
     src/parser/parser.cpp
     src/render/sanitizer.cpp
+    src/render/dictionary_style.cpp
     src/render/render.cpp
     src/word_service.cpp
     include/core/database/cache_db.h
     include/core/database/db.h
     include/core/database/user_db.h
     include/core/parser/parser.h
+    include/core/render/dictionary_style.h
     include/core/render/render.h
     include/core/render/sanitizer.h
     include/core/model.h

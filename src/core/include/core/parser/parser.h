@@ -9,19 +9,15 @@ namespace WordHelper {
 
 struct ParsedPage {
     bool valid = false;
+    std::string error;
     std::string word;
     std::vector<Phonetic> phonetics;
-    std::vector<WordForm> forms;
-    std::vector<Definition> definitions;
-    std::string synonym;
-    std::string antonym;
-    std::string collocation;
-    std::string examples;
-    std::string error;
+    std::string phoneticJson;    // 存入 cache.db.words.phonetic
+    std::string definitionsJson; // 存入 cache.db.words.definitions（仅复习出题）
+    std::string wordContent;     // 存入 cache.db.words.word_content（重写后的内容块）
 };
 
-// 必应词典 dict/search 初始 HTML → 结构化数据。解析规则集中在此文件实现，
-// 不访问网络、不写数据库。隐藏标签页（E-C / E-E / Web Definition）同样解析。
+// 从必应词典 HTML 中提取单词、音标、复习释义 JSON 与页面内容块。
 ParsedPage parseBingDictHtml(const std::string& html);
 
 }  // namespace WordHelper

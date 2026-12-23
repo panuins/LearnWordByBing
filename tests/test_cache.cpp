@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <nlohmann/json.hpp>
+
 #include <optional>
 #include <string>
 #include <utility>
@@ -17,6 +19,7 @@
 using namespace WordHelper;
 using WordHelper::test::FakePlatform;
 using WordHelper::test::TempDir;
+using json = nlohmann::json;
 
 namespace {
 
@@ -51,21 +54,19 @@ TEST(WordService, DailyRequestCacheAndReview) {
                    });
     ASSERT_TRUE(entry.has_value()) << error;
     EXPECT_EQ(entry->word, "jade");
-    EXPECT_EQ(entry->phoneticSymbols.size(), 2u);
-    EXPECT_FALSE(entry->definitions.empty());
-    EXPECT_FALSE(entry->examples.empty());
-    ASSERT_EQ(entry->forms.size(), 1u);
-    EXPECT_EQ(entry->forms[0].name, "Plural Form:");
-    EXPECT_EQ(entry->forms[0].word, "jades");
+    ASSERT_EQ(entry->phonetics.size(), 2u);
+    EXPECT_EQ(entry->phonetics[0].name, "US");
+    EXPECT_EQ(entry->phonetics[0].file, "jade_US.mp3");
+    EXPECT_NE(entry->phoneticJson.find("dʒeɪd"), std::string::npos);
+    EXPECT_FALSE(entry->definitionsJson.empty());
+    EXPECT_NE(entry->wordContent.find("wordhelper://lookup?word="), std::string::npos);
     EXPECT_EQ(platform.client_.getCount, 1);
     EXPECT_EQ(platform.client_.lastUrl,
               "https://www.bing.com/dict/search?q=jade");
     EXPECT_FALSE(platform.client_.downloads.empty());  // 音标音频自动缓存
 
-    std::string phonetics;
-    ASSERT_TRUE(readFile(joinPath(platform.phoneticsDir(), std::string("jade") + ".json"),
-                         &phonetics, &error)) << error;
-    EXPECT_NE(phonetics.find("dʒeɪd"), std::string::npos);
+    // 音标文本 JSON 存于 cache.db，不再单独写 JSON 文件
+    EXPECT_FALSE(fileExists(joinPath(platform.phoneticsDir(), "jade.json")));
 
     // 同一天再次查询（含手动刷新）不得再发请求
     service.lookup("jade", true,
@@ -96,7 +97,8 @@ TEST(WordService, DailyRequestCacheAndReview) {
     EXPECT_EQ(summaries[0].word, "jade");
     EXPECT_EQ(summaries[0].note, "我的注解");
     EXPECT_TRUE(summaries[0].cached);
-    EXPECT_NE(summaries[0].html.find("<h1>jade</h1>"), std::string::npos);
+    EXPECT_NE(summaries[0].html.find("jade"), std::string::npos);
+    EXPECT_NE(summaries[0].html.find("wordhelper://lookup?word="), std::string::npos);
     EXPECT_EQ(platform.client_.getCount, 1);
 
     service.saveNote("jade", "", &error);
@@ -141,83 +143,42 @@ TEST(WordService, RequestFailureFallsBackToCache) {
     EXPECT_NE(lookupError.find("使用本地缓存"), std::string::npos);
 }
 
-TEST(WordService, StoresFormsSynonymAndAntonym) {
+TEST(WordService, DefinitionsOnlyForQuizAndContentForDisplay) {
     TempDir dir;
     FakePlatform platform(dir);
-    platform.client_.result = HttpResult{200, loadSample("lofty.html"), ""};
+    platform.client_.result = HttpResult{200, loadSample("that.html"), ""};
     WordService service(platform);
     ASSERT_TRUE(service.isReady()) << service.initializationError();
 
-    auto lookup = [&service](std::optional<WordEntry>* out, std::string* err) {
-        service.lookup("lofty", false, [out, err](std::optional<WordEntry> e, std::string error) {
-            *out = std::move(e);
-            *err = std::move(error);
-        });
-    };
-
     std::optional<WordEntry> entry;
     std::string error;
-    lookup(&entry, &error);
+    service.lookup("that", false,
+                   [&entry, &error](std::optional<WordEntry> e, std::string err) {
+                       entry = std::move(e);
+                       error = std::move(err);
+                   });
     ASSERT_TRUE(entry.has_value()) << error;
-    ASSERT_EQ(entry->forms.size(), 2u);
-    EXPECT_EQ(entry->forms[0].name, "Comparative Degree:");
-    EXPECT_EQ(entry->forms[0].word, "loftier");
-    EXPECT_EQ(entry->forms[1].name, "Superlative:");
-    EXPECT_EQ(entry->forms[1].word, "loftiest");
-    EXPECT_NE(entry->synonym.find("supercilious"), std::string::npos);
-    EXPECT_NE(entry->antonym.find("humble"), std::string::npos);
+
+    const json definitions = json::parse(entry->definitionsJson);
+    EXPECT_TRUE(definitions.contains("AdvancedEC"));
+    EXPECT_FALSE(definitions.contains("WebDefinition"));
+    EXPECT_NE(entry->wordContent.find("Advanced E-C"), std::string::npos);
+    EXPECT_NE(entry->wordContent.find("Sample Sentence"), std::string::npos);
 
     const std::string html = service.renderHtml(*entry);
-    EXPECT_NE(html.find("<h2>Word Forms</h2>"), std::string::npos);
-    EXPECT_NE(html.find("loftier"), std::string::npos);
-    EXPECT_NE(html.find("<h2>Synonym</h2>"), std::string::npos);
-    EXPECT_NE(html.find("supercilious"), std::string::npos);
-    EXPECT_NE(html.find("<h2>Antonym</h2>"), std::string::npos);
-    EXPECT_NE(html.find("humble"), std::string::npos);
+    EXPECT_NE(html.find("wordhelper://lookup?word="), std::string::npos);
+    EXPECT_NE(html.find("qrc:///wordhelper/arrow.png"), std::string::npos);
 
-    // 跨天重新查询走缓存读取路径，新字段必须完整保留
+    // 跨天重新查询走缓存读取路径，内容必须完整保留
     CacheDb cacheDb;
     ASSERT_TRUE(cacheDb.open(platform.cacheDbPath(), &error)) << error;
-    ASSERT_TRUE(cacheDb.recordRequest("lofty", "2020-01-01", "2020-01-01T00:00:00Z", &error));
-    lookup(&entry, &error);
+    ASSERT_TRUE(cacheDb.recordRequest("that", "2020-01-01", "2020-01-01T00:00:00Z", &error));
+    service.lookup("that", false,
+                   [&entry, &error](std::optional<WordEntry> e, std::string err) {
+                       entry = std::move(e);
+                       error = std::move(err);
+                   });
     ASSERT_TRUE(entry.has_value()) << error;
-    ASSERT_EQ(entry->forms.size(), 2u);
-    EXPECT_NE(entry->synonym.find("supercilious"), std::string::npos);
-    EXPECT_NE(entry->antonym.find("humble"), std::string::npos);
-}
-
-TEST(WordService, StoresCollocations) {
-    TempDir dir;
-    FakePlatform platform(dir);
-    platform.client_.result = HttpResult{200, loadSample("potato.html"), ""};
-    WordService service(platform);
-    ASSERT_TRUE(service.isReady()) << service.initializationError();
-
-    auto lookup = [&service](std::optional<WordEntry>* out, std::string* err) {
-        service.lookup("potato", false,
-                       [out, err](std::optional<WordEntry> e, std::string error) {
-                           *out = std::move(e);
-                           *err = std::move(error);
-                       });
-    };
-
-    std::optional<WordEntry> entry;
-    std::string error;
-    lookup(&entry, &error);
-    ASSERT_TRUE(entry.has_value()) << error;
-    ASSERT_FALSE(entry->collocation.empty());
-    EXPECT_NE(entry->collocation.find("peel potato"), std::string::npos);
-    EXPECT_NE(entry->collocation.find("mash potato"), std::string::npos);
-
-    const std::string html = service.renderHtml(*entry);
-    EXPECT_NE(html.find("<h2>Collocations</h2>"), std::string::npos);
-    EXPECT_NE(html.find("peel potato"), std::string::npos);
-
-    // 跨天重新查询走缓存读取路径，搭配字段必须完整保留
-    CacheDb cacheDb;
-    ASSERT_TRUE(cacheDb.open(platform.cacheDbPath(), &error)) << error;
-    ASSERT_TRUE(cacheDb.recordRequest("potato", "2020-01-01", "2020-01-01T00:00:00Z", &error));
-    lookup(&entry, &error);
-    ASSERT_TRUE(entry.has_value()) << error;
-    EXPECT_NE(entry->collocation.find("peel potato"), std::string::npos);
+    EXPECT_EQ(entry->definitionsJson, definitions.dump());
+    EXPECT_NE(entry->wordContent.find("Sample Sentence"), std::string::npos);
 }

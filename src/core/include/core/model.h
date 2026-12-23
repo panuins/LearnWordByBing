@@ -10,30 +10,18 @@ enum class LogLevel { Debug, Info, Warning, Error };
 
 struct Phonetic {
     std::string name;      // "US" / "UK"
-    std::string phonetic;  // 音标文本，不含方括号
-    std::string file;      // 必应 data-mp3link 参数，音频缓存与在线回退均据此生成
-};
-
-struct Definition {
-    std::string name;        // 释义分类，如 "Advanced E-C"
-    std::string definition;  // 经过白名单过滤的 HTML 片段
-};
-
-struct WordForm {
-    std::string name;  // 形态名，如 "Plural Form:"
-    std::string word;  // 对应形态，如 "jades"
+    std::string text;      // 页面显示文本，如 "US [dʒeɪd]"
+    std::string file;      // 本地缓存文件名，如 "jade_US.mp3"
+    std::string url;       // 原始发音地址（相对/绝对），本地缺失时回退
 };
 
 struct WordEntry {
     std::string word;
-    std::vector<Phonetic> phoneticSymbols;
-    std::vector<WordForm> forms;
-    std::vector<Definition> definitions;
-    std::string synonym;      // 同义词，经过白名单过滤的 HTML 片段
-    std::string antonym;      // 反义词，经过白名单过滤的 HTML 片段
-    std::string collocation;  // 搭配（Coll.），经过白名单过滤的 HTML 片段
-    std::string examples;     // 经过白名单过滤的 HTML 片段
-    std::string tick;      // 最后更新日期（ISO 8601 UTC）
+    std::string phoneticJson;   // cache.db.words.phonetic
+    std::string definitionsJson; // cache.db.words.definitions（仅复习出题）
+    std::string wordContent;    // cache.db.words.word_content（页面内容块 HTML）
+    std::string tick;           // 最后更新日期（ISO 8601 UTC）
+    std::vector<Phonetic> phonetics;
 };
 
 struct WordSummary {

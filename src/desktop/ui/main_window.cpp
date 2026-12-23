@@ -1,13 +1,116 @@
 #include "main_window.h"
 
+#include <QCoreApplication>
+#include <QDesktopServices>
+#include <QDir>
 #include <QListWidgetItem>
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QUrl>
+#include <QUrlQuery>
+#include <QWebEnginePage>
+#include <QWebEngineProfile>
 #include <QWebEngineSettings>
+#include <QWebEngineUrlRequestInterceptor>
+
+#include <functional>
+#include <utility>
+
+namespace {
+
+bool isAllowedLocalFile(const QString& path) {
+    const QString root =
+        QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)) +
+        QStringLiteral("/");
+    return path.startsWith(root, Qt::CaseInsensitive);
+}
+
+// 词典页面的基址。
+//
+// 必须显式设置：不设基址时 QWebEngineView 会以 data: URL 加载页面，页面属于不透明源，
+// 浏览器会拦截 qrc 图标与 file:// 本地音标音频（图片不显示、发音无法播放）。
+// qrc 基址下 qrc 图标、本地音标音频与必应在线音频都能正常加载，且不放开
+// LocalContentCanAccessRemoteUrls（安全策略保持不变）。
+const QUrl& contentBaseUrl() {
+    static const QUrl base(QStringLiteral("qrc:///wordhelper/"));
+    return base;
+}
+
+// 限制子资源加载：仅应用内资源、应用私有目录下的本地音频与受控必应音标音频。
+class ResourceInterceptor : public QWebEngineUrlRequestInterceptor {
+public:
+    explicit ResourceInterceptor(QObject* parent = nullptr)
+        : QWebEngineUrlRequestInterceptor(parent) {}
+
+    void interceptRequest(QWebEngineUrlRequestInfo& info) override {
+        const QUrl url = info.requestUrl();
+        const QString scheme = url.scheme();
+        if (scheme == QStringLiteral("qrc") || scheme == QStringLiteral("data") ||
+            scheme == QStringLiteral("blob") || scheme == QStringLiteral("about")) {
+            return;
+        }
+        if (scheme == QStringLiteral("file")) {
+            if (isAllowedLocalFile(url.toLocalFile())) return;
+            info.block(true);
+            return;
+        }
+        if ((scheme == QStringLiteral("https") || scheme == QStringLiteral("http")) &&
+            (url.host() == QStringLiteral("cn.bing.com") ||
+             url.host() == QStringLiteral("www.bing.com")) &&
+            url.path().startsWith(QStringLiteral("/dict/mediamp3"), Qt::CaseInsensitive)) {
+            return;
+        }
+        info.block(true);
+    }
+};
+
+// 拦截页面内导航：wordhelper://lookup?word=... 交给应用内查询，其它外链一律阻止。
+class LookupPage : public QWebEnginePage {
+public:
+    using Handler = std::function<void(const QString&)>;
+    LookupPage(QObject* parent, Handler handler)
+        : QWebEnginePage(parent), handler_(std::move(handler)) {}
+
+protected:
+    bool acceptNavigationRequest(const QUrl& url, NavigationType type, bool) override {
+        if (type == NavigationType::NavigationTypeTyped) return true;
+        if (url.scheme() == QStringLiteral("wordhelper") && url.host() == QStringLiteral("lookup")) {
+            const QUrlQuery q(url);
+            const QString word = q.queryItemValue(QStringLiteral("word"), QUrl::FullyDecoded);
+            if (!word.isEmpty() && handler_) handler_(word);
+            return false;
+        }
+        if (url.scheme() == QStringLiteral("qrc") || url.scheme() == QStringLiteral("data") ||
+            url.scheme() == QStringLiteral("blob") || url.scheme() == QStringLiteral("about")) {
+            return true;
+        }
+        if (url.scheme() == QStringLiteral("file") && isAllowedLocalFile(url.toLocalFile())) {
+            return true;
+        }
+        // 阻止外部网页跳转
+        return false;
+    }
+
+private:
+    Handler handler_;
+};
+
+void configureView(QWebEngineView* view, std::function<void(const QString&)> onLookup) {
+    auto* page = new LookupPage(view, std::move(onLookup));
+    view->setPage(page);
+    auto* settings = view->settings();
+    settings->setAttribute(QWebEngineSettings::JavascriptEnabled, true);
+    settings->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, true);
+    settings->setAttribute(QWebEngineSettings::AutoLoadImages, true);
+    settings->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
+}
+
+}  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
+    QWebEngineProfile::defaultProfile()->setUrlRequestInterceptor(
+        new ResourceInterceptor(QCoreApplication::instance()));
     setupUi(this);
 
     m_adapter = new WordAdapter(this);
@@ -15,16 +118,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         QMessageBox::warning(this, tr("初始化失败"), m_adapter->initializationError());
     }
 
-    // 内容仅用于显示，禁用脚本与远程图片自动加载；允许本地音频文件与远程音频回退。
-    const auto configureView = [](QWebEngineView* view) {
-        auto* settings = view->settings();
-        settings->setAttribute(QWebEngineSettings::JavascriptEnabled, false);
-        settings->setAttribute(QWebEngineSettings::AutoLoadImages, false);
-        settings->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, true);
-        settings->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, true);
-    };
-    configureView(lookupContentView);
-    configureView(reviewContentView);
+    configureView(lookupContentView, [this](const QString& word) {
+        wordEdit->setText(word);
+        onLookup();
+    });
+    configureView(reviewContentView, [this](const QString& word) {
+        wordEdit->setText(word);
+        onLookup();
+    });
     reviewSplitter->setStretchFactor(0, 1);
     reviewSplitter->setStretchFactor(1, 3);
 
@@ -123,9 +224,7 @@ void MainWindow::onLookupFinished(const QString& word, const QString& html,
     }
     lookupNoteEdit->setPlainText(note);
     if (!html.isEmpty()) {
-        const QUrl baseUrl = QUrl::fromLocalFile(
-            QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/"));
-        lookupContentView->setHtml(html, baseUrl);
+        lookupContentView->setHtml(html, contentBaseUrl());
     }
     statusBar()->showMessage(error.isEmpty() ? tr("查询完成") : error);
 }
@@ -145,7 +244,7 @@ void MainWindow::onReviewListReady(const QStringList& words, const QStringList& 
     if (words.isEmpty()) {
         reviewWordLabel->setText(tr("当前没有待复习单词"));
         reviewNoteEdit->clear();
-        reviewContentView->setHtml(QString());
+        reviewContentView->setHtml(QString(), contentBaseUrl());
         return;
     }
     int target = previous.isEmpty() ? 0 : words.indexOf(previous);
@@ -162,12 +261,10 @@ void MainWindow::showReviewRow(int row) {
     }
     reviewWordLabel->setText(tr("正在复习：%1").arg(m_reviewWords[row]));
     reviewNoteEdit->setPlainText(m_reviewNotes.value(row));
-    const QUrl baseUrl = QUrl::fromLocalFile(
-        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/"));
     if (row < m_reviewHtmls.size() && !m_reviewHtmls[row].isEmpty()) {
-        reviewContentView->setHtml(m_reviewHtmls[row], baseUrl);
+        reviewContentView->setHtml(m_reviewHtmls[row], contentBaseUrl());
     } else {
-        reviewContentView->setHtml(QString(), baseUrl);
+        reviewContentView->setHtml(QString(), contentBaseUrl());
         statusBar()->showMessage(tr("该单词没有本地缓存"));
     }
 }

@@ -1,6 +1,14 @@
 <RCC>
-    <qresource prefix="/lwwb">
-        <file alias="arrow.png">../../../resources/arrow.png</file>
-        <file alias="phonetic.png">../../../resources/phonetic.png</file>
+    <qresource prefix="/wordhelper">
+        <!-- 标签右侧箭头 -->
+        <file alias="arrow.png">arrow.png</file>
+        <!-- 词性右侧箭头 -->
+        <file alias="arrow_border.png">arrow_border.png</file>
+        <!-- 发音/展开图标雪碧图（必应原始 566x26，CSS 用 background-position 取图） -->
+        <file alias="phonetic.png">phonetic.png</file>
+        <!-- 翻页箭头雪碧图（必应原始 1030x92） -->
+        <file alias="page_arrow.png">page_arrow.png</file>
+        <!-- 网络释义前的小圆点 -->
+        <file alias="bullet.png">bullet.png</file>
     </qresource>
 </RCC>

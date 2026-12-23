@@ -13,15 +13,10 @@
 
 namespace WordHelper {
 namespace {
-
 using json = nlohmann::json;
 
 std::string bingSearchUrl(const std::string& word) {
     return "https://www.bing.com/dict/search?q=" + urlEncode(word);
-}
-
-std::string phoneticFilePath(const PlatformContext& context, const std::string& word) {
-    return joinPath(context.phoneticsDir(), word + ".json");
 }
 
 std::vector<std::pair<std::string, std::string>> requestHeaders() {
@@ -31,30 +26,24 @@ std::vector<std::pair<std::string, std::string>> requestHeaders() {
             {"Accept-Language", "en-US,en;q=0.9"}};
 }
 
-json definitionsToJson(const std::vector<Definition>& definitions) {
-    json array = json::array();
-    for (const Definition& item : definitions) {
-        array.push_back({{"name", item.name}, {"definition", item.definition}});
+std::vector<Phonetic> phoneticsFromJson(const std::string& text) {
+    std::vector<Phonetic> out;
+    try {
+        const json j = json::parse(text.empty() ? "{}" : text);
+        for (const char* name : {"US", "UK"}) {
+            if (!j.contains(name) || !j[name].is_object()) continue;
+            const auto& item = j[name];
+            Phonetic p;
+            p.name = name;
+            p.text = item.value("text", "");
+            p.file = item.value("file", std::string(name) + ".mp3");
+            p.url = item.value("url", "");
+            if (!p.text.empty() || !p.url.empty()) out.push_back(std::move(p));
+        }
+    } catch (const json::exception&) {
+        // 损坏缓存不阻塞其它字段展示
     }
-    return array;
-}
-
-json formsToJson(const std::vector<WordForm>& forms) {
-    json array = json::array();
-    for (const WordForm& item : forms) {
-        array.push_back({{"name", item.name}, {"word", item.word}});
-    }
-    return array;
-}
-
-json phoneticsToJson(const std::vector<Phonetic>& phonetics) {
-    json array = json::array();
-    for (const Phonetic& item : phonetics) {
-        array.push_back({{"name", item.name},
-                         {"phonetic", item.phonetic},
-                         {"file", item.file}});
-    }
-    return array;
+    return out;
 }
 
 }  // namespace
@@ -80,9 +69,7 @@ WordService::~WordService() = default;
 void WordService::lookup(
     const std::string& rawWord, bool manualRefresh,
     std::function<void(std::optional<WordEntry>, std::string error)> callback) {
-    if (!callback) {
-        return;
-    }
+    if (!callback) return;
     if (!isReady()) {
         callback(std::nullopt, initializationError());
         return;
@@ -92,7 +79,6 @@ void WordService::lookup(
         callback(std::nullopt, "请输入单词");
         return;
     }
-    // 手动刷新与首次查询共用判断，均受"同一天同一单词最多一次请求"限制。
     (void)manualRefresh;
 
     std::string error;
@@ -106,11 +92,8 @@ void WordService::lookup(
     if (hasRecord && recordedDay == today) {
         std::string loadError;
         auto entry = loadEntry(word, &loadError);
-        if (entry.has_value()) {
-            callback(std::move(entry), "");
-        } else {
-            callback(std::nullopt, "今日已查询过该词，本地无缓存");
-        }
+        if (entry.has_value()) callback(std::move(entry), "");
+        else callback(std::nullopt, "今日已查询过该词，本地无缓存");
         return;
     }
 
@@ -123,11 +106,8 @@ void WordService::lookup(
     auto useLocalCache = [this, word, callback](const std::string& message) {
         std::string loadError;
         auto entry = loadEntry(word, &loadError);
-        if (entry.has_value()) {
-            callback(std::move(entry), message + "，使用本地缓存");
-        } else {
-            callback(std::nullopt, message + (loadError.empty() ? "" : "；" + loadError));
-        }
+        if (entry.has_value()) callback(std::move(entry), message + "，使用本地缓存");
+        else callback(std::nullopt, message + (loadError.empty() ? "" : "；" + loadError));
     };
 
     context_.httpClient().get(
@@ -145,25 +125,17 @@ void WordService::lookup(
                 return;
             }
 
-            std::string error;
-            std::string phoneticsError;
-            std::string phoneticsPath = phoneticFilePath(context_, word);
-            if (!writeFile(phoneticsPath, phoneticsToJson(page.phonetics).dump(),
-                           &phoneticsError)) {
-                context_.log(LogLevel::Warning, "音标文件写入失败：" + phoneticsError);
-            }
-            if (!cacheDb_.upsertWord(word, formsToJson(page.forms).dump(), page.synonym,
-                                     page.antonym, page.collocation,
-                                     definitionsToJson(page.definitions).dump(), page.examples,
-                                     requestedAt, &error)) {
-                callback(std::nullopt, "写入缓存失败：" + error);
+            std::string saveError;
+            if (!cacheDb_.upsertWord(word, page.phoneticJson, page.definitionsJson,
+                                     page.wordContent, requestedAt, &saveError)) {
+                callback(std::nullopt, "写入缓存失败：" + saveError);
                 return;
             }
 
             cacheAudioAsync(word, page.phonetics);
-            auto entry = loadEntry(word, &error);
+            auto entry = loadEntry(word, &saveError);
             if (!entry.has_value()) {
-                callback(std::nullopt, "读取缓存失败：" + error);
+                callback(std::nullopt, "读取缓存失败：" + saveError);
                 return;
             }
             callback(std::move(entry), "");
@@ -178,99 +150,43 @@ std::optional<WordEntry> WordService::loadEntry(const std::string& word,
     }
     WordEntry entry;
     entry.word = word;
-    entry.synonym = record.synonym;
-    entry.antonym = record.antonym;
-    entry.collocation = record.collocation;
-    entry.examples = record.examples;
+    entry.phoneticJson = record.phonetic;
+    entry.definitionsJson = record.definitions;
+    entry.wordContent = record.wordContent;
     entry.tick = record.tick;
-    try {
-        const json saved = json::parse(record.form.empty() ? "[]" : record.form);
-        for (const auto& item : saved) {
-            WordForm form;
-            form.name = item.value("name", "");
-            form.word = item.value("word", "");
-            entry.forms.push_back(form);
-        }
-    } catch (const json::exception&) {
-        context_.log(LogLevel::Warning, "词形缓存损坏：" + word);
-    }
-    try {
-        const json saved = json::parse(record.definitions);
-        for (const auto& item : saved) {
-            Definition definition;
-            definition.name = item.value("name", "");
-            definition.definition = item.value("definition", "");
-            entry.definitions.push_back(definition);
-        }
-    } catch (const json::exception& e) {
-        if (error) {
-            *error = std::string("释义缓存损坏：") + e.what();
-        }
-        return std::nullopt;
-    }
-
-    std::string content;
-    std::string fileError;
-    if (readFile(phoneticFilePath(context_, word), &content, &fileError)) {
-        try {
-            const json saved = json::parse(content);
-            for (const auto& item : saved) {
-                Phonetic phonetic;
-                phonetic.name = item.value("name", "");
-                phonetic.phonetic = item.value("phonetic", "");
-                phonetic.file = item.value("file", "");
-                entry.phoneticSymbols.push_back(phonetic);
-            }
-        } catch (const json::exception&) {
-            context_.log(LogLevel::Warning, "音标文件损坏：" + phoneticFilePath(context_, word));
-        }
-    }
+    entry.phonetics = phoneticsFromJson(record.phonetic);
     return entry;
 }
 
 void WordService::cacheAudioAsync(const std::string& word,
                                   const std::vector<Phonetic>& phonetics) const {
     for (const Phonetic& item : phonetics) {
-        if (item.file.empty() || item.name.empty()) {
-            continue;
-        }
-        const std::string localPath =
-            joinPath(context_.audioCacheDir(), word + "_" + item.name + ".mp3");
-        if (fileExists(localPath)) {
-            continue;
-        }
+        if (item.url.empty() || item.name.empty()) continue;
+        const std::string localPath = joinPath(context_.audioCacheDir(), word + "_" + item.name + ".mp3");
+        if (fileExists(localPath)) continue;
         ensureParentDir(localPath);
         context_.httpClient().download(
-            context_.audioUrl(item.file), localPath,
+            context_.audioUrl(item.url), localPath,
             [this](bool ok, std::string error) {
-                if (!ok) {
-                    context_.log(LogLevel::Warning, "音标音频缓存失败：" + error);
-                }
+                if (!ok) context_.log(LogLevel::Warning, "音标音频缓存失败：" + error);
             });
     }
 }
 
 std::string WordService::getNote(const std::string& rawWord, std::string* error) const {
     if (!isReady()) {
-        if (error) {
-            *error = initializationError();
-        }
+        if (error) *error = initializationError();
         return {};
     }
     NoteRecord note;
-    if (!userDb_.getNote(normalizeWord(rawWord), &note, error)) {
-        // getNote 返回 false 既可能是“无记录”也可能是真错误；error 仅在 stmt.failed() 时设置。
-        return {};
-    }
+    if (!userDb_.getNote(normalizeWord(rawWord), &note, error)) return {};
     return note.note;
 }
 
 void WordService::saveNote(const std::string& rawWord, const std::string& note,
                            std::string* error) {
     if (!isReady()) {
-        if (error) {
-            *error = initializationError();
-        }
+        if (error) *error = initializationError();
         return;
     }
     userDb_.saveNote(normalizeWord(rawWord), note, nowUtcIso(), error);
@@ -279,15 +195,11 @@ void WordService::saveNote(const std::string& rawWord, const std::string& note,
 std::vector<WordSummary> WordService::reviewList(std::string* error) const {
     std::vector<WordSummary> result;
     if (!isReady()) {
-        if (error) {
-            *error = initializationError();
-        }
+        if (error) *error = initializationError();
         return result;
     }
     std::vector<ReviewPlanRow> rows;
-    if (!userDb_.dueWords(nowUtcIso(), &rows, error)) {
-        return result;
-    }
+    if (!userDb_.dueWords(nowUtcIso(), &rows, error)) return result;
     for (const ReviewPlanRow& row : rows) {
         WordSummary summary;
         summary.word = row.word;
@@ -295,10 +207,7 @@ std::vector<WordSummary> WordService::reviewList(std::string* error) const {
         summary.stage = row.stage;
         NoteRecord note;
         std::string noteError;
-        if (userDb_.getNote(row.word, &note, &noteError)) {
-            summary.note = note.note;
-        }
-        // 复习只读本地缓存，绝不触发网络或写缓存。
+        if (userDb_.getNote(row.word, &note, &noteError)) summary.note = note.note;
         std::string entryError;
         auto entry = loadEntry(row.word, &entryError);
         if (entry.has_value()) {
@@ -313,9 +222,7 @@ std::vector<WordSummary> WordService::reviewList(std::string* error) const {
 void WordService::submitReview(const std::string& rawWord, ReviewGrade grade,
                                std::string* error) {
     if (!isReady()) {
-        if (error) {
-            *error = initializationError();
-        }
+        if (error) *error = initializationError();
         return;
     }
     const std::string word = normalizeWord(rawWord);
@@ -323,9 +230,7 @@ void WordService::submitReview(const std::string& rawWord, ReviewGrade grade,
     ReviewPlanRow plan;
     std::string planError;
     if (!userDb_.getPlan(word, &plan, &planError) && !planError.empty()) {
-        if (error) {
-            *error = planError;
-        }
+        if (error) *error = planError;
         return;
     }
     ReviewState state;
@@ -344,9 +249,7 @@ void WordService::submitReview(const std::string& rawWord, ReviewGrade grade,
     plan.stability = next.stability;
     plan.updatedAt = now;
 
-    if (!userDb_.upsertPlan(plan, error)) {
-        return;
-    }
+    if (!userDb_.upsertPlan(plan, error)) return;
     userDb_.insertReviewRecord(word, now, grade, error);
 }
 

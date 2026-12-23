@@ -44,6 +44,7 @@ add_library(core STATIC
     ${PROJECT_ROOT}/src/core/src/database/user_db.cpp
     ${PROJECT_ROOT}/src/core/src/parser/parser.cpp
     ${PROJECT_ROOT}/src/core/src/render/sanitizer.cpp
+    ${PROJECT_ROOT}/src/core/src/render/dictionary_style.cpp
     ${PROJECT_ROOT}/src/core/src/render/render.cpp
     ${PROJECT_ROOT}/src/core/src/word_service.cpp
 )

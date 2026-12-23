@@ -1,357 +1,493 @@
 #include "core/parser/parser.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <gumbo.h>
+#include <nlohmann/json.hpp>
 
-#include "core/render/sanitizer.h"
 #include "core/util.h"
 
 namespace WordHelper {
 namespace {
 
+using json = nlohmann::json;
+
 const GumboNode* findById(const GumboNode* node, const std::string& id) {
-    if (node == nullptr) {
-        return nullptr;
-    }
+    if (node == nullptr) return nullptr;
     if (node->type == GUMBO_NODE_ELEMENT) {
         const GumboAttribute* attr = gumbo_get_attribute(&node->v.element.attributes, "id");
-        if (attr != nullptr && attr->value != nullptr && id == attr->value) {
-            return node;
-        }
+        if (attr != nullptr && attr->value != nullptr && id == attr->value) return node;
     }
     if (node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_DOCUMENT) {
         const GumboVector* children = node->type == GUMBO_NODE_ELEMENT
                                           ? &node->v.element.children
                                           : &node->v.document.children;
         for (size_t i = 0; i < children->length; ++i) {
-            const GumboNode* found = findById(
-                static_cast<const GumboNode*>(children->data[i]), id);
-            if (found != nullptr) {
-                return found;
-            }
+            const GumboNode* found = findById(static_cast<const GumboNode*>(children->data[i]), id);
+            if (found != nullptr) return found;
         }
     }
     return nullptr;
 }
 
 bool hasClass(const GumboNode* node, const std::string& className) {
-    if (node == nullptr || node->type != GUMBO_NODE_ELEMENT) {
-        return false;
-    }
+    if (node == nullptr || node->type != GUMBO_NODE_ELEMENT) return false;
     const GumboAttribute* attr = gumbo_get_attribute(&node->v.element.attributes, "class");
-    if (attr == nullptr || attr->value == nullptr) {
-        return false;
-    }
+    if (attr == nullptr || attr->value == nullptr) return false;
     const std::string classes = attr->value;
     size_t start = 0;
     while (start <= classes.size()) {
         const size_t space = classes.find_first_of(" \t\r\n", start);
-        const std::string token = classes.substr(
-            start, space == std::string::npos ? std::string::npos : space - start);
-        if (token == className) {
-            return true;
-        }
-        if (space == std::string::npos) {
-            break;
-        }
+        const std::string token = classes.substr(start, space == std::string::npos ? std::string::npos : space - start);
+        if (token == className) return true;
+        if (space == std::string::npos) break;
         start = space + 1;
     }
     return false;
 }
 
-void collectByClass(const GumboNode* node, const std::string& className,
-                    std::vector<const GumboNode*>* result) {
-    if (node == nullptr) {
-        return;
-    }
-    if (hasClass(node, className)) {
-        result->push_back(node);
-    }
+void collectByClass(const GumboNode* node, const std::string& className, std::vector<const GumboNode*>* result) {
+    if (node == nullptr) return;
+    if (hasClass(node, className)) result->push_back(node);
     if (node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_DOCUMENT) {
-        const GumboVector* children = node->type == GUMBO_NODE_ELEMENT
-                                          ? &node->v.element.children
-                                          : &node->v.document.children;
+        const GumboVector* children = node->type == GUMBO_NODE_ELEMENT ? &node->v.element.children : &node->v.document.children;
         for (size_t i = 0; i < children->length; ++i) {
             collectByClass(static_cast<const GumboNode*>(children->data[i]), className, result);
         }
     }
 }
 
-void collectFirstByTag(const GumboNode* node, GumboTag tag, const GumboNode** result) {
-    if (node == nullptr || *result != nullptr) {
-        return;
+std::string nodeText(const GumboNode* node) {
+    std::string out;
+    if (node == nullptr) return out;
+    if (node->type == GUMBO_NODE_TEXT || node->type == GUMBO_NODE_WHITESPACE || node->type == GUMBO_NODE_CDATA) {
+        out += node->v.text.text;
+        return out;
     }
-    if (node->type == GUMBO_NODE_ELEMENT && node->v.element.tag == tag) {
-        *result = node;
-        return;
+    if (node->type == GUMBO_NODE_ELEMENT) {
+        const GumboTag tag = node->v.element.tag;
+        if (tag == GUMBO_TAG_SCRIPT || tag == GUMBO_TAG_STYLE || tag == GUMBO_TAG_NOSCRIPT) return out;
+        if (tag == GUMBO_TAG_BR) return "\n";
     }
     if (node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_DOCUMENT) {
-        const GumboVector* children = node->type == GUMBO_NODE_ELEMENT
-                                          ? &node->v.element.children
-                                          : &node->v.document.children;
+        const GumboVector* children = node->type == GUMBO_NODE_ELEMENT ? &node->v.element.children : &node->v.document.children;
+        for (size_t i = 0; i < children->length; ++i) out += nodeText(static_cast<const GumboNode*>(children->data[i]));
+    }
+    return out;
+}
+
+std::string normalizeText(const std::string& text) {
+    std::string out;
+    bool pendingSpace = false;
+    bool pendingNl = false;
+    const std::string nbsp = "\xC2\xA0";
+    for (size_t i = 0; i < text.size();) {
+        if (text.compare(i, nbsp.size(), nbsp) == 0) { i += nbsp.size(); pendingSpace = true; continue; }
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == '\r' || c == '\n') { ++i; pendingNl = true; pendingSpace = false; continue; }
+        if (c == ' ' || c == '\t' || c == '\f') { ++i; pendingSpace = true; continue; }
+        if (pendingNl && !out.empty()) out += '\n';
+        else if (pendingSpace && !out.empty()) out += ' ';
+        pendingNl = false; pendingSpace = false;
+        out += text[i++];
+    }
+    // collapse spaces around newlines
+    std::string out2;
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (out[i] == '\n') {
+            while (!out2.empty() && out2.back() == ' ') out2.pop_back();
+            out2.push_back('\n');
+            while (i + 1 < out.size() && out[i + 1] == ' ') ++i;
+        } else out2.push_back(out[i]);
+    }
+    return trim(out2);
+}
+
+const GumboAttribute* findAttr(const GumboNode* node, const char* name) {
+    if (node == nullptr || node->type != GUMBO_NODE_ELEMENT) return nullptr;
+    return gumbo_get_attribute(&node->v.element.attributes, name);
+}
+
+std::string attrValue(const GumboNode* node, const char* name) {
+    const GumboAttribute* attr = findAttr(node, name);
+    return (attr != nullptr && attr->value != nullptr) ? attr->value : "";
+}
+
+void collectFirstByTag(const GumboNode* node, GumboTag tag, const GumboNode** result) {
+    if (node == nullptr || *result != nullptr) return;
+    if (node->type == GUMBO_NODE_ELEMENT && node->v.element.tag == tag) { *result = node; return; }
+    if (node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_DOCUMENT) {
+        const GumboVector* children = node->type == GUMBO_NODE_ELEMENT ? &node->v.element.children : &node->v.document.children;
         for (size_t i = 0; i < children->length; ++i) {
             collectFirstByTag(static_cast<const GumboNode*>(children->data[i]), tag, result);
-            if (*result != nullptr) {
-                return;
-            }
+            if (*result != nullptr) return;
         }
     }
 }
 
-std::string nodeText(const GumboNode* node) {
+std::string htmlEscape(const std::string& text) {
     std::string out;
-    if (node == nullptr) {
-        return out;
-    }
-    if (node->type == GUMBO_NODE_TEXT || node->type == GUMBO_NODE_WHITESPACE ||
-        node->type == GUMBO_NODE_CDATA) {
-        out += node->v.text.text;
-        return out;
-    }
-    if (node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_DOCUMENT) {
-        const GumboVector* children = node->type == GUMBO_NODE_ELEMENT
-                                          ? &node->v.element.children
-                                          : &node->v.document.children;
-        for (size_t i = 0; i < children->length; ++i) {
-            out += nodeText(static_cast<const GumboNode*>(children->data[i]));
+    for (char c : text) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            default: out.push_back(c); break;
         }
     }
     return out;
 }
 
-size_t startOffset(const GumboNode* node) {
-    if (node == nullptr) {
-        return 0;
-    }
-    if (node->type == GUMBO_NODE_ELEMENT) {
-        return node->v.element.start_pos.offset;
-    }
-    if (node->type == GUMBO_NODE_TEXT || node->type == GUMBO_NODE_WHITESPACE ||
-        node->type == GUMBO_NODE_CDATA) {
-        return node->v.text.start_pos.offset;
-    }
-    return 0;
+std::string absoluteBingUrl(const std::string& url) {
+    if (url.empty()) return url;
+    if (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0) return url;
+    if (url.rfind("//", 0) == 0) return "https:" + url;
+    return std::string("https://cn.bing.com") + (url[0] == '/' ? "" : "/") + url;
 }
 
-size_t endOffset(const GumboNode* node) {
-    if (node == nullptr) {
-        return 0;
-    }
-    if (node->type == GUMBO_NODE_ELEMENT) {
-        return node->v.element.end_pos.offset;  // 结束标签起始位置
-    }
-    if (node->type == GUMBO_NODE_TEXT || node->type == GUMBO_NODE_WHITESPACE ||
-        node->type == GUMBO_NODE_CDATA) {
-        const GumboStringPiece& original = node->v.text.original_text;
-        if (original.data != nullptr && original.length > 0) {
-            return startOffset(node) + original.length;
-        }
-        return startOffset(node) + std::strlen(node->v.text.text);
-    }
-    return 0;
+bool isBingDictSearch(const std::string& url) {
+    return url.find("/dict/search?") != std::string::npos || url.find("bing.com/dict/search?") != std::string::npos;
 }
 
-// 取元素内部原始 HTML 的字节区间，再交给统一白名单过滤器清洗。
-std::string innerHtml(const std::string& source, const GumboNode* element) {
-    if (element == nullptr || element->type != GUMBO_NODE_ELEMENT) {
+std::string extractQueryWord(const std::string& url) {
+    const std::string key = "q=";
+    size_t pos = url.find(key);
+    if (pos == std::string::npos) return {};
+    pos += key.size();
+    size_t end = url.find('&', pos);
+    std::string raw = url.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+    // minimal decode for + and %XX
+    std::string out;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '+') out.push_back(' ');
+        else if (raw[i] == '%' && i + 2 < raw.size()) {
+            auto hex = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return 10 + c - 'a';
+                if (c >= 'A' && c <= 'F') return 10 + c - 'A';
+                return -1;
+            };
+            int hi = hex(raw[i + 1]), lo = hex(raw[i + 2]);
+            if (hi >= 0 && lo >= 0) { out.push_back(static_cast<char>((hi << 4) | lo)); i += 2; }
+            else out.push_back(raw[i]);
+        } else out.push_back(raw[i]);
+    }
+    return trim(out);
+}
+
+std::string rewriteImageSrc(const std::string& src) {
+    if (src.find("sELsmGMx14tjWB0Mgm6l_mYUXlk.png") != std::string::npos) return "qrc:///wordhelper/arrow.png";
+    if (src.find("AtARG30j112F-dQHQsDT2Z12JkI.png") != std::string::npos) return "qrc:///wordhelper/arrow_border.png";
+    if (src.find("UcDv6OGKscUZY3PngG0O-W7gfbo.png") != std::string::npos) return "qrc:///wordhelper/phonetic.png";
+    return {}; // drop unknown remote image
+}
+
+bool isSentenceMediaNode(const GumboNode* node) {
+    if (node == nullptr || node->type != GUMBO_NODE_ELEMENT) return false;
+    const GumboTag tag = node->v.element.tag;
+    if (tag == GUMBO_TAG_AUDIO || tag == GUMBO_TAG_VIDEO || tag == GUMBO_TAG_SOURCE) return true;
+    // 常见句子音频/媒体按钮容器
+    const std::string cls = attrValue(node, "class");
+    if (cls.find("mm_div") != std::string::npos || cls.find("se_mm") != std::string::npos ||
+        cls.find("bigaud_s") != std::string::npos) return true;
+    return false;
+}
+
+std::string serializeNode(const GumboNode* node);
+
+std::string serializeChildren(const GumboNode* node) {
+    std::string out;
+    if (node == nullptr || (node->type != GUMBO_NODE_ELEMENT && node->type != GUMBO_NODE_DOCUMENT)) return out;
+    const GumboVector* children = node->type == GUMBO_NODE_ELEMENT ? &node->v.element.children : &node->v.document.children;
+    for (size_t i = 0; i < children->length; ++i) out += serializeNode(static_cast<const GumboNode*>(children->data[i]));
+    return out;
+}
+
+std::string serializeNode(const GumboNode* node) {
+    if (node == nullptr) return {};
+    if (node->type == GUMBO_NODE_TEXT || node->type == GUMBO_NODE_WHITESPACE) {
+        return htmlEscape(node->v.text.text);
+    }
+    if (node->type != GUMBO_NODE_ELEMENT) return {};
+    const GumboElement& el = node->v.element;
+    const GumboTag tag = el.tag;
+
+    if (tag == GUMBO_TAG_SCRIPT || tag == GUMBO_TAG_STYLE || tag == GUMBO_TAG_NOSCRIPT ||
+        tag == GUMBO_TAG_IFRAME || tag == GUMBO_TAG_OBJECT || tag == GUMBO_TAG_EMBED ||
+        tag == GUMBO_TAG_FORM || tag == GUMBO_TAG_INPUT || tag == GUMBO_TAG_BUTTON ||
+        tag == GUMBO_TAG_SELECT || tag == GUMBO_TAG_TEXTAREA || tag == GUMBO_TAG_META ||
+        tag == GUMBO_TAG_LINK || tag == GUMBO_TAG_BASE) {
+        // 保留 button? no, form controls not needed; but some buttons are div/a in bing. real <button> rare.
         return {};
     }
-    const GumboVector* children = &element->v.element.children;
-    if (children->length == 0) {
-        return {};
-    }
-    const GumboNode* first = static_cast<const GumboNode*>(children->data[0]);
-    const GumboNode* last =
-        static_cast<const GumboNode*>(children->data[children->length - 1]);
-    const size_t begin = startOffset(first);
-    const size_t end = endOffset(last);
-    if (begin >= end || end > source.size()) {
-        return {};
-    }
-    return source.substr(begin, end - begin);
-}
+    if (isSentenceMediaNode(node)) return {};
 
-std::string phoneticText(const GumboNode* node) {
-    if (node == nullptr) {
-        return {};
+    // Drop sentence media icons/images inside sentence area by class hints
+    const std::string cls = attrValue(node, "class");
+    if (cls.find("se_lis") != std::string::npos) {
+        // keep but children will be filtered (audio/video tags removed)
     }
-    const std::string text = trim(nodeText(node));
-    const size_t open = text.find('[');
-    const size_t close = text.find(']', open == std::string::npos ? 0 : open + 1);
-    if (open == std::string::npos || close == std::string::npos || close <= open) {
-        return {};
-    }
-    return trim(text.substr(open + 1, close - open - 1));
-}
 
-std::string audioLink(const GumboNode* node) {
-    if (node == nullptr || node->type != GUMBO_NODE_ELEMENT) {
-        return {};
+    if (tag == GUMBO_TAG_IMG) {
+        const std::string src = attrValue(node, "src");
+        const std::string rewritten = rewriteImageSrc(src);
+        if (rewritten.empty()) return {};
+        std::string alt = attrValue(node, "alt");
+        std::string klass = attrValue(node, "class");
+        std::string out = "<img src=\"" + htmlEscape(rewritten) + "\"";
+        if (!alt.empty()) out += " alt=\"" + htmlEscape(alt) + "\"";
+        if (!klass.empty()) out += " class=\"" + htmlEscape(klass) + "\"";
+        out += ">";
+        return out;
     }
-    const GumboAttribute* attr =
-        gumbo_get_attribute(&node->v.element.attributes, "data-mp3link");
-    return attr != nullptr && attr->value != nullptr ? attr->value : "";
-}
 
-void appendPhonetic(ParsedPage* page, const std::string& name, const GumboNode* textNode,
-                    const GumboNode* audioNode) {
-    const std::string phonetic = phoneticText(textNode);
-    if (phonetic.empty()) {
-        return;
-    }
-    Phonetic item;
-    item.name = name;
-    item.phonetic = phonetic;
-    item.file = audioLink(audioNode);
-    page->phonetics.push_back(item);
-}
+    // tag name
+    const char* tagName = gumbo_normalized_tagname(tag);
+    std::string name = (tagName != nullptr && tagName[0] != '\0') ? tagName : "div";
+    // gumbo may return "" for unknown; fallback
+    if (name.empty()) name = "span";
 
-// 标签页 id → 内容区 id；必应不同词条可能缺少其中某些标签页。
-const char* contentIdForTab(const std::string& tabId) {
-    if (tabId == "authtabid") return "authid";
-    if (tabId == "crosstabid") return "crossid";
-    if (tabId == "homotabid") return "homoid";
-    if (tabId == "webtabid") return "webid";
-    return nullptr;
-}
-
-void parseDefinitions(const std::string& html, const GumboNode* root, ParsedPage* page) {
-    std::vector<const GumboNode*> tabBars;
-    collectByClass(root, "tb_div", &tabBars);
-    // 页面中可能存在多组 tb_div（广告/相关词条），逐个尝试并按内容 id 去重。
-    std::vector<std::string> seen;
-    for (const GumboNode* tabBar : tabBars) {
-        const GumboVector* children = &tabBar->v.element.children;
-        for (size_t i = 0; i < children->length; ++i) {
-            const GumboNode* child = static_cast<const GumboNode*>(children->data[i]);
-            if (child->type != GUMBO_NODE_ELEMENT || child->v.element.tag != GUMBO_TAG_A) {
-                continue;
-            }
-            const GumboAttribute* label =
-                gumbo_get_attribute(&child->v.element.attributes, "aria-label");
-            const GumboAttribute* id =
-                gumbo_get_attribute(&child->v.element.attributes, "id");
-            if (label == nullptr || label->value == nullptr || id == nullptr ||
-                id->value == nullptr) {
-                continue;
-            }
-            const char* contentId = contentIdForTab(id->value);
-            if (contentId == nullptr) {
-                continue;
-            }
-            if (std::find(seen.begin(), seen.end(), contentId) != seen.end()) {
-                continue;
-            }
-            const GumboNode* content = findById(root, contentId);
-            const std::string fragment = sanitizeHtmlFragment(innerHtml(html, content));
-            if (fragment.empty()) {
-                continue;
-            }
-            seen.push_back(contentId);
-            Definition definition;
-            definition.name = label->value;
-            definition.definition = fragment;
-            page->definitions.push_back(definition);
-        }
-    }
-}
-
-// 形态名统一以英文冒号结尾（页面里可能使用全角冒号）。
-std::string formName(const std::string& text) {
-    std::string name = trim(text);
-    // 全角冒号是 UTF-8 三字节，不能按单个 char 比较。
-    const std::string fullWidthColon = "\xEF\xBC\x9A";
-    if (name.size() >= fullWidthColon.size() &&
-        name.compare(name.size() - fullWidthColon.size(), fullWidthColon.size(),
-                     fullWidthColon) == 0) {
-        name.replace(name.size() - fullWidthColon.size(), fullWidthColon.size(), ":");
-    }
-    if (!name.empty() && name.back() != ':') {
-        name += ':';
-    }
-    return name;
-}
-
-// hd_if 中依次出现“形态名 span + 对应单词 a”，成对提取为 form 列表。
-void parseForms(const GumboNode* root, ParsedPage* page) {
-    std::vector<const GumboNode*> blocks;
-    collectByClass(root, "hd_if", &blocks);
-    for (const GumboNode* block : blocks) {
-        if (block->type != GUMBO_NODE_ELEMENT) {
+    std::string out = "<" + name;
+    // copy safe attributes
+    const GumboVector* attrs = &el.attributes;
+    bool hasHref = false;
+    std::string href;
+    for (size_t i = 0; i < attrs->length; ++i) {
+        const GumboAttribute* a = static_cast<const GumboAttribute*>(attrs->data[i]);
+        if (a == nullptr || a->name == nullptr) continue;
+        std::string an = a->name;
+        std::string av = a->value != nullptr ? a->value : "";
+        std::string lower = toLowerAscii(an);
+        if (lower.rfind("on", 0) == 0) continue; // drop inline events
+        if (lower == "href") { hasHref = true; href = av; continue; }
+        if (lower == "src" || lower == "action") continue;
+        if (lower == "style") {
+            // keep style but drop url(...) / expression(...)
+            std::string sv = av;
+            std::string sl = toLowerAscii(sv);
+            if (sl.find("url(") != std::string::npos || sl.find("expression(") != std::string::npos) continue;
+            out += " style=\"" + htmlEscape(sv) + "\"";
             continue;
         }
-        std::vector<WordForm> forms;
-        std::string pendingName;
-        const GumboVector* children = &block->v.element.children;
-        for (size_t i = 0; i < children->length; ++i) {
-            const GumboNode* child = static_cast<const GumboNode*>(children->data[i]);
-            if (child->type != GUMBO_NODE_ELEMENT) {
+        // 仅保留词头美/英音标按钮的音频地址；例句音频控件不保留
+        if (lower == "data-mp3link") {
+            const std::string id = attrValue(node, "id");
+            if (id == "bigaud_us" || id == "bigaud_uk") {
+                out += " data-mp3link=\"" + htmlEscape(av) + "\"";
+            }
+            continue;
+        }
+        // keep data-*, id, class, aria-*, title, role, lang, name, value-ish display attrs
+        if (lower == "id" || lower == "class" || lower == "title" || lower == "role" ||
+            lower == "lang" || lower == "aria-label" || lower == "aria-hidden" ||
+            lower.rfind("data-", 0) == 0) {
+            out += " " + lower + "=\"" + htmlEscape(av) + "\"";
+        }
+    }
+
+    if (tag == GUMBO_TAG_A) {
+        if (hasHref && isBingDictSearch(href)) {
+            const std::string w = extractQueryWord(href);
+            if (!w.empty()) out += " href=\"wordhelper://lookup?word=" + urlEncode(w) + "\"";
+            else out += " href=\"#\"";
+        } else if (hasHref && toLowerAscii(trim(href)).rfind("javascript:", 0) == 0) {
+            // 页面原有交互入口（换页/折叠/展开/发音），由注入脚本接管
+            out += " href=\"#\"";
+        } else {
+            // 外链不跳转
+            out += " href=\"#\" data-lwwb-external=\"1\"";
+        }
+    }
+
+    // audio for phonetic playback: keep but rewrite src later? source may be absent.
+    if (tag == GUMBO_TAG_AUDIO) {
+        // should have been filtered as sentence media only in sentenceSeg; but be safe: drop.
+        return {};
+    }
+
+    out += ">";
+    // void-ish
+    if (tag == GUMBO_TAG_BR || tag == GUMBO_TAG_HR) return out;
+    out += serializeChildren(node);
+    out += "</" + name + ">";
+    return out;
+}
+
+std::string extractWordContent(const GumboNode* root) {
+    const GumboNode* content = nullptr;
+    std::vector<const GumboNode*> nodes;
+    // 设计要求：提取 class="bd_result_full contentPadding" 的内容块。
+    collectByClass(root, "contentPadding", &nodes);
+    for (const GumboNode* n : nodes) {
+        if (hasClass(n, "bd_result_full")) { content = n; break; }
+    }
+    if (content == nullptr) {
+        nodes.clear();
+        collectByClass(root, "qdef", &nodes);
+        if (!nodes.empty()) content = nodes[0];
+    }
+    if (content == nullptr) {
+        nodes.clear();
+        collectByClass(root, "lf_area", &nodes);
+        if (!nodes.empty()) content = nodes[0];
+    }
+    if (content == nullptr) return {};
+    // 只缓存内容块本身：样式表与交互脚本对所有单词通用，写死在 core 中（core/render），
+    // 不随单词写入数据库，避免每个单词重复存一份几十 KB 的 CSS。
+    return serializeChildren(content);
+}
+
+void parsePhonetics(const GumboNode* root, const std::string& word, ParsedPage* page) {
+    struct Item { const char* name; const char* textClass; const char* audioId; } items[] = {
+        {"US", "hd_prUS", "bigaud_us"}, {"UK", "hd_pr", "bigaud_uk"}};
+    json obj = json::object();
+    for (const auto& it : items) {
+        std::vector<const GumboNode*> texts;
+        collectByClass(root, it.textClass, &texts);
+        if (texts.empty()) continue;
+        std::string text = normalizeText(nodeText(texts[0]));
+        if (text.empty()) continue;
+        const GumboNode* audio = findById(root, it.audioId);
+        std::string url = attrValue(audio, "data-mp3link");
+        Phonetic p;
+        p.name = it.name;
+        p.text = text;
+        p.file = word + "_" + it.name + ".mp3";
+        p.url = url;
+        page->phonetics.push_back(p);
+        obj[it.name] = {{"text", p.text}, {"file", p.file}, {"url", p.url}};
+    }
+    page->phoneticJson = obj.empty() ? "{}" : obj.dump();
+}
+
+std::string joinTexts(const std::vector<std::string>& parts) {
+    std::string out;
+    for (const auto& p : parts) {
+        const std::string t = trim(p);
+        if (t.empty()) continue;
+        if (!out.empty()) out += " ";
+        out += t;
+    }
+    return out;
+}
+
+void appendDefinitionItems(const GumboNode* root, const char* rootId, const char* key, bool isEe, json* out) {
+    const GumboNode* container = findById(root, rootId);
+    if (container == nullptr) return;
+    std::vector<const GumboNode*> rows;
+    collectByClass(container, "def_row", &rows);
+    // 过滤出直接属于该 container 的 def_row? collectByClass 会递归，够用；但 homoid/crossid/webid 各自独立。
+    json arr = json::array();
+    // 需要按 pos 分组：找到包含 pos 的行结构。常见：tr.def_row 下 td>div.pos 或 div.pos.pos1
+    // 在 crossid/homoid: <tr class="def_row df_div1"><td><div class="pos pos1">..</div></td><td><div class="def_fl"> <div class="de_li1 de_li3">...
+    // 在 authid: more complex (li_pos/div.pos and de_seg rows). We'll handle separately.
+    (void)isEe; (void)key;
+    for (const GumboNode* row : rows) {
+        // get pos
+        std::vector<const GumboNode*> poses;
+        collectByClass(row, "pos", &poses);
+        std::string pos;
+        if (!poses.empty()) pos = normalizeText(nodeText(poses[0]));
+        // collect definition blocks
+        std::vector<const GumboNode*> defs;
+        collectByClass(row, "def_fl", &defs);
+        if (defs.empty()) defs.push_back(row);
+        for (const GumboNode* defFl : defs) {
+            std::vector<const GumboNode*> items;
+            collectByClass(defFl, "df_cr_w", &items);
+            if (!items.empty()) {
+                for (const GumboNode* itn : items) {
+                    std::string text = normalizeText(nodeText(itn));
+                    if (text.empty()) continue;
+                    json item = json::object();
+                    if (!pos.empty()) item["pos"] = pos;
+                    if (isEe) item["ee"] = text; else item["ec"] = text;
+                    arr.push_back(item);
+                }
                 continue;
             }
-            if (child->v.element.tag == GUMBO_TAG_SPAN && hasClass(child, "b_primtxt")) {
-                pendingName = formName(nodeText(child));
-            } else if (child->v.element.tag == GUMBO_TAG_A && !pendingName.empty()) {
-                WordForm form;
-                form.name = pendingName;
-                form.word = trim(nodeText(child));
-                pendingName.clear();
-                if (!form.word.empty()) {
-                    forms.push_back(form);
+            // webdef: p1-1 b_regtxt / p1-11
+            std::vector<const GumboNode*> webDefs;
+            collectByClass(defFl, "p1-1", &webDefs);
+            for (const GumboNode* itn : webDefs) {
+                std::string text = normalizeText(nodeText(itn));
+                if (text.empty()) continue;
+                json item = json::object();
+                if (!pos.empty()) item["pos"] = pos;
+                item["ec"] = text;
+                arr.push_back(item);
+            }
+        }
+    }
+    if (!arr.empty()) (*out)[key] = arr;
+}
+
+void parseAdvancedEc(const GumboNode* root, json* out) {
+    const GumboNode* container = findById(root, "authid");
+    if (container == nullptr) return;
+    std::vector<const GumboNode*> segs;
+    collectByClass(container, "each_seg", &segs);
+    if (segs.empty()) segs.push_back(container);
+    json arr = json::array();
+    for (const GumboNode* seg : segs) {
+        // 结构：.each_seg > .li_pos(.pos) + .de_seg > table > tr.def_row(.bil 中文 / .val 英文)
+        std::vector<const GumboNode*> poses;
+        collectByClass(seg, "pos", &poses);
+        std::string pos;
+        if (!poses.empty()) pos = normalizeText(nodeText(poses[0]));
+
+        std::vector<const GumboNode*> rows;
+        collectByClass(seg, "def_row", &rows);
+        for (const GumboNode* row : rows) {
+            std::vector<const GumboNode*> bils;
+            std::vector<const GumboNode*> vals;
+            collectByClass(row, "bil", &bils);
+            collectByClass(row, "val", &vals);
+            std::string ec;
+            std::string ee;
+            // Advanced E-C：.bil 为中文释义，.val 为英文解释；纯文本供复习出题。
+            for (const GumboNode* n : bils) {
+                const std::string t = normalizeText(nodeText(n));
+                if (!t.empty()) {
+                    if (!ec.empty()) ec += " ";
+                    ec += t;
                 }
             }
-        }
-        if (!forms.empty()) {
-            page->forms = std::move(forms);
-            return;
+            for (const GumboNode* n : vals) {
+                const std::string t = normalizeText(nodeText(n));
+                if (!t.empty()) {
+                    if (!ee.empty()) ee += " ";
+                    ee += t;
+                }
+            }
+            if (ee.empty() && ec.empty()) continue;
+            json item = json::object();
+            if (!pos.empty()) item["pos"] = pos;
+            if (!ec.empty()) item["ec"] = ec;
+            if (!ee.empty()) item["ee"] = ee;
+            arr.push_back(item);
         }
     }
+    if (!arr.empty()) (*out)["AdvancedEC"] = arr;
 }
 
-// synoid/antoid/colid 的内容区直接存经过白名单过滤的 HTML 片段。
-std::string sectionHtml(const std::string& html, const GumboNode* root,
-                        const std::string& id) {
-    const GumboNode* container = findById(root, id);
-    return sanitizeHtmlFragment(innerHtml(html, container));
-}
-
-void parseExamples(const std::string& html, const GumboNode* root, ParsedPage* page) {
-    const GumboNode* container = findById(root, "sentenceSeg");
-    if (container == nullptr) {
-        return;
+std::string buildDefinitionsJson(const GumboNode* root) {
+    json out = json::object();
+    parseAdvancedEc(root, &out);
+    appendDefinitionItems(root, "crossid", "EC", false, &out);
+    appendDefinitionItems(root, "homoid", "EE", true, &out);
+    // WebDefinition only when English-Chinese definitions missing
+    const bool hasEc = (out.contains("AdvancedEC") && !out["AdvancedEC"].empty()) || (out.contains("EC") && !out["EC"].empty());
+    if (!hasEc) {
+        appendDefinitionItems(root, "webid", "WebDefinition", false, &out);
     }
-    std::vector<const GumboNode*> items;
-    collectByClass(container, "se_li", &items);
-    std::string result = "<ul>";
-    for (const GumboNode* item : items) {
-        std::vector<const GumboNode*> english;
-        std::vector<const GumboNode*> chinese;
-        collectByClass(item, "sen_en", &english);
-        collectByClass(item, "sen_cn", &chinese);
-        if (english.empty() && chinese.empty()) {
-            continue;
-        }
-        const std::string en =
-            english.empty() ? "" : sanitizeHtmlFragment(innerHtml(html, english[0]));
-        const std::string cn =
-            chinese.empty() ? "" : sanitizeHtmlFragment(innerHtml(html, chinese[0]));
-        result += "<li>";
-        if (!en.empty()) {
-            result += "<div>" + en + "</div>";
-        }
-        if (!cn.empty()) {
-            result += "<div>" + cn + "</div>";
-        }
-        result += "</li>";
-    }
-    if (result.size() > 4) {
-        result += "</ul>";
-        page->examples = result;
-    }
+    return out.empty() ? "{}" : out.dump();
 }
 
 }  // namespace
@@ -365,6 +501,7 @@ ParsedPage parseBingDictHtml(const std::string& html) {
     GumboOutput* output = gumbo_parse(html.c_str());
     if (output == nullptr || output->root == nullptr) {
         page.error = "HTML 解析失败";
+        if (output) gumbo_destroy_output(&kGumboDefaultOptions, output);
         return page;
     }
     const GumboNode* root = output->root;
@@ -372,36 +509,20 @@ ParsedPage parseBingDictHtml(const std::string& html) {
     const GumboNode* headword = findById(root, "headword");
     const GumboNode* heading = nullptr;
     collectFirstByTag(headword, GUMBO_TAG_H1, &heading);
-    page.word = trim(nodeText(heading));
-
-    std::vector<const GumboNode*> usText;
-    std::vector<const GumboNode*> ukText;
-    collectByClass(root, "hd_prUS", &usText);
-    collectByClass(root, "hd_pr", &ukText);
-    if (!usText.empty()) {
-        appendPhonetic(&page, "US", usText[0], findById(root, "bigaud_us"));
-    }
-    if (!ukText.empty()) {
-        appendPhonetic(&page, "UK", ukText[0], findById(root, "bigaud_uk"));
+    page.word = normalizeWord(trim(nodeText(heading)));
+    if (page.word.empty()) {
+        // fallback
+        page.word = normalizeWord(trim(nodeText(headword)));
     }
 
-    parseForms(root, &page);
-    page.synonym = sectionHtml(html, root, "synoid");
-    page.antonym = sectionHtml(html, root, "antoid");
-    page.collocation = sectionHtml(html, root, "colid");
-    parseDefinitions(html, root, &page);
-    parseExamples(html, root, &page);
+    parsePhonetics(root, page.word, &page);
+    page.definitionsJson = buildDefinitionsJson(root);
+    page.wordContent = extractWordContent(root);
+
+    page.valid = !page.word.empty() && (!page.wordContent.empty() || !page.phoneticJson.empty() || page.definitionsJson != "{}");
+    if (!page.valid && page.error.empty()) page.error = "未找到词头或词典内容";
 
     gumbo_destroy_output(&kGumboDefaultOptions, output);
-
-    page.valid = !page.word.empty() &&
-                 (!page.definitions.empty() || !page.examples.empty() ||
-                  !page.phonetics.empty() || !page.forms.empty() ||
-                  !page.synonym.empty() || !page.antonym.empty() ||
-                   !page.collocation.empty());
-    if (!page.valid && page.error.empty()) {
-        page.error = "未找到词头、音标、词形、释义、例句或搭配等内容";
-    }
     return page;
 }
 

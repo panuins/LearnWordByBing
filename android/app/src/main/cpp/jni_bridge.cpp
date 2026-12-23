@@ -252,8 +252,12 @@ public:
     }
 
     std::string audioPlaybackUrl(const std::string& localPath) const override {
-        return std::string("file://") +
-               (localPath.empty() || localPath[0] != '/' ? "/" : "") + localPath;
+        // 页面基址是应用自己的 https 源（appassets，见 UiFormat.APP_ASSETS_ORIGIN），
+        // 本地音标音频也通过同一源提供：file:// 子资源会被浏览器按“本地内容”策略拦截。
+        const size_t slash = localPath.find_last_of('/');
+        const std::string name =
+            slash == std::string::npos ? localPath : localPath.substr(slash + 1);
+        return std::string("https://appassets.androidplatform.net/audio/") + name;
     }
 
     void log(WordHelper::LogLevel level, const std::string& message) const override {

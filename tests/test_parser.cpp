@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <nlohmann/json.hpp>
+
 #include <string>
 
 #include "core/parser/parser.h"
@@ -10,6 +12,7 @@
 #endif
 
 using namespace WordHelper;
+using json = nlohmann::json;
 
 namespace {
 
@@ -22,12 +25,38 @@ std::string loadSample(const std::string& name) {
     return html;
 }
 
-void expectSafeFragment(const std::string& html) {
-    EXPECT_EQ(html.find("<script"), std::string::npos);
-    EXPECT_EQ(html.find("<img"), std::string::npos);
-    EXPECT_EQ(html.find("<audio"), std::string::npos);
-    EXPECT_EQ(html.find("onclick"), std::string::npos);
-    EXPECT_EQ(html.find("href="), std::string::npos);
+void expectContentRewritten(const std::string& content) {
+    EXPECT_EQ(content.find("<script"), std::string::npos);
+    EXPECT_EQ(content.find("<audio"), std::string::npos);
+    EXPECT_EQ(content.find("<video"), std::string::npos);
+    EXPECT_EQ(content.find("onclick"), std::string::npos);
+    EXPECT_EQ(content.find("http://"), std::string::npos);
+    EXPECT_EQ(content.find("https://"), std::string::npos);
+    EXPECT_EQ(content.find("sELsmGMx14tjWB0Mgm6l_mYUXlk.png"), std::string::npos);
+    EXPECT_EQ(content.find("AtARG30j112F-dQHQsDT2Z12JkI.png"), std::string::npos);
+    EXPECT_EQ(content.find("UcDv6OGKscUZY3PngG0O-W7gfbo.png"), std::string::npos);
+    EXPECT_EQ(content.find("url(/rp/"), std::string::npos);
+    EXPECT_EQ(content.find("bdsen_audio"), std::string::npos);
+    EXPECT_EQ(content.find("class=\"mm_div\""), std::string::npos);
+    // 仅保留词头 US/UK 两个音标音频地址，例句音频不保留
+    size_t pos = 0;
+    int audioLinks = 0;
+    while ((pos = content.find("data-mp3link=", pos)) != std::string::npos) {
+        ++audioLinks;
+        pos += 13;
+    }
+    EXPECT_EQ(audioLinks, 2);
+    // 样式表写死在 core 中，不再随单词写入数据库
+    EXPECT_EQ(content.find("<style"), std::string::npos);
+    EXPECT_EQ(content.find("qrc:///wordhelper/"), std::string::npos);
+    // 样例交互入口必须保留，供受控脚本接管
+    EXPECT_NE(content.find("id=\"authtabid\""), std::string::npos);
+    EXPECT_NE(content.find("id=\"tgdef\""), std::string::npos);
+    EXPECT_NE(content.find("id=\"next_link\""), std::string::npos);
+    // potatoes 等无短语例词的页面没有 Show examples 开关
+    if (content.find("id=\"ex_id\"") != std::string::npos) {
+        EXPECT_NE(content.find("data-hexamples="), std::string::npos);
+    }
 }
 
 }  // namespace
@@ -38,90 +67,55 @@ TEST(Parser, Jade) {
     EXPECT_EQ(page.word, "jade");
     ASSERT_EQ(page.phonetics.size(), 2u);
     EXPECT_EQ(page.phonetics[0].name, "US");
-    EXPECT_EQ(page.phonetics[0].phonetic, "dʒeɪd");
-    EXPECT_FALSE(page.phonetics[0].file.empty());
+    EXPECT_EQ(page.phonetics[0].file, "jade_US.mp3");
+    EXPECT_FALSE(page.phonetics[0].url.empty());
     EXPECT_EQ(page.phonetics[1].name, "UK");
-    EXPECT_FALSE(page.phonetics[1].phonetic.empty());
 
-    ASSERT_FALSE(page.definitions.empty());
-    EXPECT_EQ(page.definitions[0].name, "Advanced E-C");
-    for (const Definition& definition : page.definitions) {
-        expectSafeFragment(definition.definition);
-    }
-    ASSERT_FALSE(page.examples.empty());
-    expectSafeFragment(page.examples);
-    EXPECT_NE(page.examples.find("<ul>"), std::string::npos);
-    EXPECT_GT(page.examples.size(), 200u);
+    const json phonetic = json::parse(page.phoneticJson);
+    EXPECT_TRUE(phonetic.contains("US"));
+    EXPECT_TRUE(phonetic["US"].contains("text"));
+    EXPECT_TRUE(phonetic["US"].contains("file"));
+    EXPECT_TRUE(phonetic["US"].contains("url"));
+
+    const json definitions = json::parse(page.definitionsJson);
+    EXPECT_TRUE(definitions.is_object());
+    EXPECT_TRUE(definitions.contains("AdvancedEC"));
+    EXPECT_GT(page.wordContent.size(), 1000u);
+    expectContentRewritten(page.wordContent);
+    EXPECT_NE(page.wordContent.find("wordhelper://lookup?word="), std::string::npos);
 }
 
-TEST(Parser, Lofty) {
-    const ParsedPage page = parseBingDictHtml(loadSample("lofty.html"));
+TEST(Parser, ThatAdvancedEcAndWebDefinitionFallback) {
+    const ParsedPage page = parseBingDictHtml(loadSample("that.html"));
     ASSERT_TRUE(page.valid) << page.error;
-    EXPECT_EQ(page.word, "lofty");
-
-    ASSERT_EQ(page.forms.size(), 2u);
-    EXPECT_EQ(page.forms[0].name, "Comparative Degree:");
-    EXPECT_EQ(page.forms[0].word, "loftier");
-    EXPECT_EQ(page.forms[1].name, "Superlative:");
-    EXPECT_EQ(page.forms[1].word, "loftiest");
-
-    ASSERT_FALSE(page.synonym.empty());
-    EXPECT_NE(page.synonym.find("supercilious"), std::string::npos);
-    EXPECT_NE(page.synonym.find("haughty"), std::string::npos);
-    ASSERT_FALSE(page.antonym.empty());
-    EXPECT_NE(page.antonym.find("humble"), std::string::npos);
-    EXPECT_NE(page.antonym.find("base"), std::string::npos);
-    expectSafeFragment(page.synonym);
-    expectSafeFragment(page.antonym);
-    EXPECT_TRUE(page.collocation.empty());  // lofty 样例没有 Coll. 区块
-
-    ASSERT_FALSE(page.definitions.empty());
-    for (const Definition& definition : page.definitions) {
-        expectSafeFragment(definition.definition);
+    EXPECT_EQ(page.word, "that");
+    const json definitions = json::parse(page.definitionsJson);
+    EXPECT_TRUE(definitions.contains("AdvancedEC"));
+    EXPECT_TRUE(definitions.contains("EC"));
+    EXPECT_FALSE(definitions.contains("WebDefinition"));  // 有英汉释义时不使用 WebDefinition
+    for (const auto& item : definitions["AdvancedEC"]) {
+        EXPECT_TRUE(item.contains("ee") || item.contains("ec")) << item.dump();
+        EXPECT_FALSE(item.contains("source"));
     }
-    ASSERT_FALSE(page.examples.empty());
-    expectSafeFragment(page.examples);
-}
-
-TEST(Parser, WordFormsAndThesaurusInOtherSamples) {
-    const ParsedPage go = parseBingDictHtml(loadSample("go.html"));
-    ASSERT_TRUE(go.valid) << go.error;
-    ASSERT_EQ(go.forms.size(), 4u);
-    EXPECT_EQ(go.forms[0].name, "Simple Present:");
-    EXPECT_EQ(go.forms[0].word, "goes");
-    EXPECT_EQ(go.forms[1].name, "Present Participle:");
-    EXPECT_EQ(go.forms[1].word, "going");
-    EXPECT_EQ(go.forms[2].name, "Past Tense:");
-    EXPECT_EQ(go.forms[2].word, "went");
-    EXPECT_EQ(go.forms[3].name, "Past Participle:");
-    EXPECT_EQ(go.forms[3].word, "gone");
-    EXPECT_NE(go.synonym.find("become"), std::string::npos);
-    EXPECT_NE(go.antonym.find("come"), std::string::npos);
-    EXPECT_FALSE(go.collocation.empty());
-    EXPECT_NE(go.collocation.find("probably go"), std::string::npos);
-    EXPECT_NE(go.collocation.find("go anywhere"), std::string::npos);
-    expectSafeFragment(go.collocation);
-
-    const ParsedPage jade = parseBingDictHtml(loadSample("jade.html"));
-    ASSERT_TRUE(jade.valid) << jade.error;
-    ASSERT_EQ(jade.forms.size(), 1u);
-    EXPECT_EQ(jade.forms[0].name, "Plural Form:");
-    EXPECT_EQ(jade.forms[0].word, "jades");
-    EXPECT_TRUE(jade.synonym.empty());
-    EXPECT_TRUE(jade.antonym.empty());
-    EXPECT_TRUE(jade.collocation.empty());
+    expectContentRewritten(page.wordContent);
 }
 
 TEST(Parser, OtherSamples) {
-    for (const char* name : {"go.html", "potato.html", "potatoes.html"}) {
+    for (const char* name : {"go.html", "lofty.html", "jade.html", "potato.html",
+                             "potatoes.html", "name.html", "absolute.html",
+                             "combination.html"}) {
         const ParsedPage page = parseBingDictHtml(loadSample(name));
         ASSERT_TRUE(page.valid) << name << ": " << page.error;
         EXPECT_FALSE(page.word.empty()) << name;
-        EXPECT_FALSE(page.definitions.empty()) << name;
-        EXPECT_FALSE(page.examples.empty()) << name;
-        EXPECT_FALSE(page.collocation.empty()) << name;
-        expectSafeFragment(page.examples);
-        expectSafeFragment(page.collocation);
+        EXPECT_FALSE(page.phoneticJson.empty()) << name;
+        EXPECT_FALSE(page.definitionsJson.empty()) << name;
+        EXPECT_FALSE(page.wordContent.empty()) << name;
+        const json definitions = json::parse(page.definitionsJson);
+        ASSERT_TRUE(definitions.is_object()) << name;
+        EXPECT_TRUE(page.wordContent.find("id=\"authtabid\"") != std::string::npos ||
+                    page.wordContent.find("id=\"coltabid\"") != std::string::npos) << name;
+        EXPECT_NE(page.wordContent.find("id=\"tgdef\""), std::string::npos) << name;
+        EXPECT_NE(page.wordContent.find("id=\"next_link\""), std::string::npos) << name;
     }
 }
 

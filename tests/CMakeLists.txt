@@ -1,6 +1,6 @@
 function(test name)
   add_executable(${name} ${name}.cpp)
-  target_link_libraries(${name} PRIVATE core GTest::gtest_main)
+  target_link_libraries(${name} PRIVATE core GTest::gtest_main json)
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
