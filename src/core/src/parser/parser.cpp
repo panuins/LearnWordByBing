@@ -188,6 +188,14 @@ std::string rewriteImageSrc(const std::string& src) {
     return {}; // drop unknown remote image
 }
 
+// 必应样例区（Sample Sentence）的“例句筛选”控件：筛选面板 #filter 与展开/收起按钮
+// #filshow / #filhide。应用只需要例句列表本身，整块丢弃（含子节点）。
+bool isSentenceFilterNode(const GumboNode* node) {
+    if (node == nullptr || node->type != GUMBO_NODE_ELEMENT) return false;
+    const std::string id = attrValue(node, "id");
+    return id == "filter" || id == "filshow" || id == "filhide";
+}
+
 bool isSentenceMediaNode(const GumboNode* node) {
     if (node == nullptr || node->type != GUMBO_NODE_ELEMENT) return false;
     const GumboTag tag = node->v.element.tag;
@@ -227,6 +235,7 @@ std::string serializeNode(const GumboNode* node) {
         return {};
     }
     if (isSentenceMediaNode(node)) return {};
+    if (isSentenceFilterNode(node)) return {};
 
     // Drop sentence media icons/images inside sentence area by class hints
     const std::string cls = attrValue(node, "class");

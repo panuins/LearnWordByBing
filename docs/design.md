@@ -285,11 +285,16 @@ INSERT INTO version(version) SELECT 5 WHERE NOT EXISTS (SELECT 1 FROM version);
 - CSS：**不写入数据库**。解析器不再抽取原页面 `<style>`；样式表由 `core/render/dictionary_style.cpp` 内置提供，图标地址已预先改写为应用内资源地址。
 - 音标发音：词头音标相关音频链接改为可加载本地缓存的形式。缓存中记录原始 `url` 与本地 `file`；渲染时优先使用本地音频播放地址，缺失时可回退到 Bing `https://cn.bing.com` + 原始 `data-mp3link`。
 - Sample Sentence：删除音频/视频图标与 `audio/video/source` 等媒体标签/控件；例句音视频不缓存。
+- 例句筛选控件：Sample Sentence 区的"例句筛选"整块丢弃，不进入数据库也不进入渲染结果——
+  - `div#filter.filter`（筛选面板，含 `Definition` / `Category` / `Source` / `Difficulty` 四组筛选项）；
+  - `div#filshow`（"More sentence filters" 展开按钮）与 `div#filhide`（"Hide sentence filters" 收起按钮）。
+  - 例句列表本身（`#sentenceSeg`）与 `Show examples` 开关（`#ex_id`）保留。
 - 链接重写：
   - 单词查询链接（如 `/dict/search?q=...`、`https://cn.bing.com/dict/search?q=...`）重写为 `wordhelper://lookup?word=<urlencoded>`，由应用内部拦截并发起查词。
   - 其它外部跳转链接移除跳转（保留文本）或改为无导航占位，禁止打开外部网页。
 - 清理范围：移除 header/footer、原页面 `<script>` 与内联事件、外部图片/媒体引用；保留内容展示与交互必需的结构和属性，交互脚本由 `core/render` 注入受控实现。
 - 兼容旧缓存：旧版本曾把页面 `<style>` 一并写入 `word_content`，渲染层会剔除历史遗留的 `<style>` 块再拼装内置样式表，因此无需升级 `cache.db` 版本即可继续复用旧缓存。
+- 兼容旧缓存（例句筛选）：旧版本曾把 `#filter` / `#filshow` / `#filhide` 控件写入 `word_content`，渲染层会按 `<div>` 嵌套层级整块剔除这些历史遗留控件，因此旧缓存单词无需等到下一次抓取即可看到干净的样例区。
 
 ### 5.6 `userdata.db` 结构（定稿）
 
@@ -333,7 +338,7 @@ core/render 生成完整 HTML 文档：主体内容来自 `cache.db.words.word_c
 | 内容 | 说明 |
 | --- | --- |
 | 必应词典样式表 | 取自必应词典页面头部 `<style>` 中与内容块相关的规则（页面样例见 `samples/*.html`），图标地址已改写为应用内资源；对外接口 `dictionaryStyleCss()` |
-| 受控交互脚本 | 换页、释义切换、折叠/展开、例句筛选、音标播放；对外接口 `dictionaryInteractionScript()` |
+| 受控交互脚本 | 换页、释义切换、折叠/展开、音标播放；对外接口 `dictionaryInteractionScript()`（例句筛选控件已丢弃，不再处理筛选交互） |
 | HTML 外壳 | `<!DOCTYPE html>`、`<head>` 元信息与 `<body><div class="contentPadding lwwb-wrap">` 包装结构 |
 
 这样两端渲染结果完全一致，且 `cache.db` 中每个单词只保存内容块本身（不再重复保存几十 KB CSS）。
@@ -554,11 +559,11 @@ third_party/
 - 桌面：使用 `CMakePresets.json` 的 `desktop-msvc` / `desktop-msvc-retention` 预设（Qt 6.12.1 `msvc2022_64` + MSVC 2022，先在 `vcvars64.bat` 环境内执行）：`cmake --preset desktop-msvc`、`cmake --build --preset desktop-msvc`、`ctest --preset desktop-msvc`；顶层 CMake 通过 `find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network WebEngineWidgets ...)` 引入依赖。
 - Android：`android/` Gradle 工程，`externalNativeBuild.cmake` → `app/src/main/cpp/CMakeLists.txt` 编译 `src/core` + JNI 为 `.so`；`./gradlew :app:assembleDebug`、`./gradlew :app:testDebugUnitTest`。
 - 测试重点：
-  - parser：以 `samples/jade.html` 等 9 份样例验证词头、US/UK 音标 JSON、`AdvancedEC/EC/EE/WebDefinition` 出题释义、内容块与图标/链接重写、例句音频控件移除，以及"内容块不再写入 `<style>`"；
+  - parser：以 `samples/jade.html` 等 9 份样例验证词头、US/UK 音标 JSON、`AdvancedEC/EC/EE/WebDefinition` 出题释义、内容块与图标/链接重写、例句音频控件移除、例句筛选控件（`#filter` / `#filshow` / `#filhide`）整块移除（例句列表 `#sentenceSeg` 保留），以及"内容块不再写入 `<style>`"；
   - database：临时目录下测试 v5 建表、旧版 `words` 表重建、事务、JSON 存取与 `userdata.db` 注解/复习数据不丢失；
   - 缓存策略：`request_log` 同日拦截、跨日放行、失败也记账、复习不写缓存、音标音频自动缓存；
   - scheduler：两种策略分别在对应编译宏下测试边界评级；
-  - render：完整 HTML 文档、内置词典样式表（关键规则齐全、图标为合法 `url(...)`、无远程资源）、受控交互脚本、旧缓存 `<style>` 剔除、音标音频本地优先/在线回退与无例句媒体标签；
+  - render：完整 HTML 文档、内置词典样式表（关键规则齐全、图标为合法 `url(...)`、无远程资源）、受控交互脚本、旧缓存 `<style>` 与例句筛选控件剔除、音标音频本地优先/在线回退与无例句媒体标签；
   - 桌面适配层用 Qt Test；Android Kotlin 单元测试不依赖真机与真实网络。
 - 新增第三方 C++ 依赖必须同时给出桌面 CMake 与 Android NDK CMake 接入方式并说明许可证。
 - **中文版 MSVC + NMake Makefiles JOM 增量构建注意**：`cl.exe` 输出本地化的 `/showIncludes` 前缀（`注意: 包含文件:`），CMake 3.30 的 JOM 生成器无法识别，头文件（如 `src/core/include/core/model.h`）变更后不会触发依赖它的 `.cpp` 重编译，可能链接出结构体布局不一致的目标文件并在运行时崩溃。修改头文件后须清理构建目录中的 `.obj` 再完整重建；或者改用 Ninja 生成器。

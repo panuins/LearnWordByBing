@@ -49,6 +49,15 @@ void expectContentRewritten(const std::string& content) {
     // 样式表写死在 core 中，不再随单词写入数据库
     EXPECT_EQ(content.find("<style"), std::string::npos);
     EXPECT_EQ(content.find("qrc:///wordhelper/"), std::string::npos);
+    // 例句筛选控件整块丢弃：筛选面板 #filter 与展开/收起按钮 #filshow / #filhide
+    EXPECT_EQ(content.find("id=\"filter\""), std::string::npos);
+    EXPECT_EQ(content.find("class=\"filter\""), std::string::npos);
+    EXPECT_EQ(content.find("id=\"filshow\""), std::string::npos);
+    EXPECT_EQ(content.find("id=\"filhide\""), std::string::npos);
+    EXPECT_EQ(content.find("id=\"morefilter\""), std::string::npos);
+    EXPECT_EQ(content.find("id=\"hidefilter\""), std::string::npos);
+    // 例句列表本身必须保留
+    EXPECT_NE(content.find("id=\"sentenceSeg\""), std::string::npos);
     // 样例交互入口必须保留，供受控脚本接管
     EXPECT_NE(content.find("id=\"authtabid\""), std::string::npos);
     EXPECT_NE(content.find("id=\"tgdef\""), std::string::npos);

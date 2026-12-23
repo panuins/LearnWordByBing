@@ -97,6 +97,38 @@ TEST(Render, StripsLegacyStyleBlocksFromCachedContent) {
     EXPECT_TRUE(contains(html, "<div class=\"qdef\">jade</div>"));
 }
 
+// 旧缓存里存过“例句筛选”控件，渲染时要整块剔除，不必等下一次抓取才生效。
+TEST(Render, StripsLegacySentenceFiltersFromCachedContent) {
+    TempDir dir;
+    FakePlatform platform(dir);
+    WordEntry entry;
+    entry.word = "jade";
+    entry.wordContent =
+        "<div id=\"sentenceCon\">"
+        "<div class=\"filter\" id=\"filter\">"
+        "<div class=\"senDef\" id=\"senDef\"><a class=\"fillink\" id=\"sde_all\">All</a></div>"
+        "<div id=\"confil\"><div class=\"cate\" id=\"cate\">Category</div></div>"
+        "</div>"
+        "<div id=\"filshow\"><div id=\"morefilter\">More sentence filters</div></div>"
+        "<div id=\"filhide\"><div id=\"hidefilter\">Hide sentence filters</div></div>"
+        "<div id=\"sentenceSeg\"><div class=\"se_li\">A jade stone.</div></div>"
+        "</div>";
+
+    const std::string html = renderHtml(entry, platform);
+    EXPECT_FALSE(contains(html, "id=\"filter\""));
+    EXPECT_FALSE(contains(html, "class=\"filter\""));
+    EXPECT_FALSE(contains(html, "id=\"filshow\""));
+    EXPECT_FALSE(contains(html, "id=\"filhide\""));
+    EXPECT_FALSE(contains(html, "id=\"morefilter\""));
+    EXPECT_FALSE(contains(html, "id=\"hidefilter\""));
+    // #confil 是 #filter 的子节点，应随之剔除
+    EXPECT_FALSE(contains(html, "id=\"confil\""));
+    EXPECT_FALSE(contains(html, "id=\"senDef\""));
+    // 例句列表必须保留
+    EXPECT_TRUE(contains(html, "id=\"sentenceSeg\""));
+    EXPECT_TRUE(contains(html, "A jade stone."));
+}
+
 TEST(Render, PrefersCachedAudio) {
     TempDir dir;
     FakePlatform platform(dir);

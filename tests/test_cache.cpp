@@ -169,6 +169,16 @@ TEST(WordService, DefinitionsOnlyForQuizAndContentForDisplay) {
     EXPECT_NE(html.find("wordhelper://lookup?word="), std::string::npos);
     EXPECT_NE(html.find("qrc:///wordhelper/arrow.png"), std::string::npos);
 
+    // 例句筛选控件整块丢弃（真实样例端到端校验）
+    EXPECT_EQ(html.find("id=\"filter\""), std::string::npos);
+    EXPECT_EQ(html.find("id=\"filshow\""), std::string::npos);
+    EXPECT_EQ(html.find("id=\"filhide\""), std::string::npos);
+    EXPECT_EQ(html.find("id=\"morefilter\""), std::string::npos);
+    EXPECT_EQ(html.find("id=\"hidefilter\""), std::string::npos);
+    EXPECT_EQ(html.find("id=\"confil\""), std::string::npos);
+    // 例句列表本身必须保留
+    EXPECT_NE(html.find("id=\"sentenceSeg\""), std::string::npos);
+
     // 跨天重新查询走缓存读取路径，内容必须完整保留
     CacheDb cacheDb;
     ASSERT_TRUE(cacheDb.open(platform.cacheDbPath(), &error)) << error;

@@ -299,7 +299,8 @@ body,.b_promoteText,#b_tween a.ftrH:hover,.b_expando,.b_expando h2,.b_expando h3
 #b_results,#b_results .b_defaultText,#b_results>.b_pag a:hover,#b_tween .b_selected,#b_tween a.ftrH.b_selected,#b_tween a.ftrH.b_selected:hover,#b_tween .b_toggle:hover,#b_tween .b_highlighted,#hlcchcxmn label{color:#71777d}
 :root{--brdcol:#ddd;--secbrdcol:#ececec;--promtxt:#111;--secpromtxt:#444;--regtxt:#666;--sectxt:#767676;--htmlbk:#fff;--cardsbk:#f5f5f5;--cardsbk2:#f5f5f5;--canvasbk2:#fff;--canvasbk3:b-lighterGray;--tealcol2:#00809d})CSS";
 
-// 受控交互脚本：复现必应内容块的换页、释义切换、折叠/展开、例句筛选与音标播放。
+// 受控交互脚本：复现必应内容块的换页、释义切换、折叠/展开与音标播放。
+// 例句筛选控件（#filter/#filshow/#filhide）已在解析阶段丢弃，这里不再处理筛选交互。
 // 不发起任何网络请求，外部跳转由宿主 Web 视图拦截。
 const char* const kInteractionScript = R"JS(
 (function(){
@@ -387,40 +388,6 @@ const char* const kInteractionScript = R"JS(
     });
   }
 
-  function bindFilters(){
-    var state={def:'all',cate:'all',src:'all',diff:'all'};
-    qsa('#filter .fillink').forEach(function(el){
-      on(el,'click',function(e){
-        e.preventDefault();e.stopPropagation();
-        var p=el.parentNode;
-        if(p&&p.id==='senDef')state.def=el.getAttribute('data-filter')||'all';
-        else if(p&&p.id==='cate')state.cate=el.getAttribute('data-filter')||'all';
-        else if(p&&p.id==='src')state.src=el.getAttribute('data-filter')||'all';
-        else if(p&&p.id==='diff')state.diff=el.getAttribute('data-filter')||'all';
-        // 仅当缓存例句带有筛选用 data-* 元数据时才执行隐藏，避免误清空缓存例句
-        var items=qsa('#sentenceSeg .se_li');
-        var filterable=items.some(function(item){return item.hasAttribute('data-def')||item.hasAttribute('data-cate');});
-        items.forEach(function(item){
-          var ok=!filterable ||
-                 ((state.def==='all'||item.getAttribute('data-def')===state.def)&&
-                  (state.cate==='all'||item.getAttribute('data-cate')===state.cate)&&
-                  (state.src==='all'||item.getAttribute('data-src')===state.src)&&
-                  (state.diff==='all'||item.getAttribute('data-diff')===state.diff));
-          item.style.display=ok?'':'none';
-        });
-      });
-    });
-    var more=byId('morefilter'),hide=byId('hidefilter');
-    function setFilters(expanded){
-      var confil=byId('confil');
-      if(confil)confil.style.display=expanded?'block':'none';
-      if(byId('filshow'))byId('filshow').style.display=expanded?'none':'block';
-      if(byId('filhide'))byId('filhide').style.display=expanded?'block':'none';
-    }
-    on(more,'click',function(e){e.preventDefault();e.stopPropagation();setFilters(true);});
-    on(hide,'click',function(e){e.preventDefault();e.stopPropagation();setFilters(false);});
-  }
-
   // 仅对缓存中已有的例句做本地换页；不向远端请求下一页数据。
   function bindPagination(){
     var items=qsa('#sentenceSeg .se_li');
@@ -462,7 +429,6 @@ const char* const kInteractionScript = R"JS(
     bindShowMore();
     bindShowExamples();
     bindPosFold();
-    bindFilters();
     bindPagination();
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();

@@ -4,7 +4,6 @@
 
 #include "core/render/dictionary_style.h"
 #include "core/util.h"
-#include <iostream>
 
 namespace WordHelper {
 namespace {
@@ -75,6 +74,80 @@ std::string stripLegacyStyleBlocks(const std::string& content) {
     return out;
 }
 
+// 兼容旧缓存：旧版解析器把“例句筛选”控件（#filter 面板、#filshow / #filhide 展开收起按钮）
+// 写进了 word_content。解析阶段已整块丢弃，这里把历史遗留的控件从旧缓存中剔除，
+// 使用户不必等到下一次抓取就能看到干净的样例区。
+bool isSentenceFilterTag(const std::string& tag) {
+    // 属性一律带前导空格（解析器序列化时保证），避免误匹配 data-id="filter"
+    return tag.find(" id=\"filter\"") != std::string::npos ||
+           tag.find(" id=\"filshow\"") != std::string::npos ||
+           tag.find(" id=\"filhide\"") != std::string::npos;
+}
+
+// 找到与 content[pos] 处 <div> 配对的 </div> 之后的位置；结构不完整时返回 npos。
+size_t findDivBlockEnd(const std::string& content, size_t pos) {
+    int depth = 0;
+    size_t cursor = pos;
+    while (cursor < content.size()) {
+        const size_t open = content.find("<div", cursor);
+        const size_t close = content.find("</div>", cursor);
+        if (close == std::string::npos) return std::string::npos;
+        if (open != std::string::npos && open < close) {
+            const size_t after = open + 4;
+            if (after < content.size()) {
+                const char c = content[after];
+                if (c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                    const size_t tagEnd = content.find('>', after);
+                    // 自闭合标签不计入嵌套深度
+                    if (tagEnd != std::string::npos && content[tagEnd - 1] != '/') ++depth;
+                }
+            }
+            cursor = after;
+            continue;
+        }
+        --depth;
+        cursor = close + 6;  // strlen("</div>")
+        if (depth <= 0) return cursor;
+    }
+    return std::string::npos;
+}
+
+std::string stripLegacySentenceFilters(const std::string& content) {
+    std::string out;
+    out.reserve(content.size());
+    size_t pos = 0;
+    while (pos < content.size()) {
+        // 定位下一个带 id="filter" / "filshow" / "filhide" 的 <div>
+        size_t target = std::string::npos;
+        size_t scan = pos;
+        while (true) {
+            const size_t open = content.find("<div", scan);
+            if (open == std::string::npos) break;
+            const size_t tagEnd = content.find('>', open);
+            if (tagEnd == std::string::npos) break;
+            if (isSentenceFilterTag(content.substr(open, tagEnd - open + 1))) {
+                target = open;
+                break;
+            }
+            scan = tagEnd + 1;
+        }
+        if (target == std::string::npos) {
+            out += content.substr(pos);
+            break;
+        }
+        out += content.substr(pos, target - pos);
+        const size_t end = findDivBlockEnd(content, target);
+        if (end == std::string::npos) {
+            // 结构不完整：只去掉开始标签，保留其后内容，避免误删整页
+            const size_t tagEnd = content.find('>', target);
+            pos = (tagEnd == std::string::npos) ? content.size() : tagEnd + 1;
+            continue;
+        }
+        pos = end;
+    }
+    return out;
+}
+
 // 应用内嵌视图的基础样式：放在必应词典样式表之后，只覆盖页面级布局，
 // 词典内容块自身的排版（字号、颜色、间距、图标）完全沿用必应原始样式。
 const char* const kBaseStyle =
@@ -93,7 +166,7 @@ const char* const kBaseStyle =
 }  // namespace
 
 std::string renderHtml(const WordEntry& entry, const PlatformContext& context) {
-    std::string content = stripLegacyStyleBlocks(entry.wordContent);
+    std::string content = stripLegacySentenceFilters(stripLegacyStyleBlocks(entry.wordContent));
     // Android 端显示前会把 qrc:///wordhelper/ 替换为 appassets 域名；桌面端保持 qrc。
     injectAudioPlayers(entry, context, &content);
 
@@ -113,7 +186,6 @@ std::string renderHtml(const WordEntry& entry, const PlatformContext& context) {
     html += "</head><body><div class=\"contentPadding lwwb-wrap\">";
     html += content;
     html += "</div></body></html>";
-    std::cout <<html << std::endl;
     return html;
 }
 
