@@ -306,7 +306,10 @@ const char* const kInteractionScript = R"JS(
 (function(){
   function qsa(sel,root){return Array.prototype.slice.call((root||document).querySelectorAll(sel));}
   function byId(id){return document.getElementById(id);}
-  function on(el,ev,fn){if(!el||el.__lwwbBound)return;el.__lwwbBound=true;el.addEventListener(ev,fn);}
+  // 按事件类型记录绑定状态，否则同一元素只能绑定第一个事件（如 mousedown 会挤掉 click）
+  function on(el,ev,fn){if(!el)return;var key='__lwwbBound_'+ev;if(el[key])return;el[key]=true;el.addEventListener(ev,fn);}
+  function setDisplay(el,v){if(el&&el.style.display!==v)el.style.display=v;}
+  function setClass(el,v){if(el&&el.className!==v)el.className=v;}
 
   function playAudio(el,ev){
     ev.preventDefault();ev.stopPropagation();
@@ -388,34 +391,81 @@ const char* const kInteractionScript = R"JS(
     });
   }
 
-  // 仅对缓存中已有的例句做本地换页；不向远端请求下一页数据。
+  // 仅对缓存中已有的例句分页做本地切换；不向远端请求下一页数据。
   function bindPagination(){
-    var items=qsa('#sentenceSeg .se_li');
-    var perPage=10;
-    var pageCount=Math.max(1,Math.ceil(items.length/perPage));
-    function showPage(page){
-      page=Math.max(0,Math.min(page,pageCount-1));
-      items.forEach(function(item,idx){
-        item.style.display=(idx>=page*perPage&&idx<(page+1)*perPage)?'':'none';
+    var seg=byId('sentenceSeg');
+    if(!seg)return;
+    // 兼容旧缓存：把第一页直接子节点 .se_li 收进 offset=0 的页容器
+    if(!qsa('.lwwb-sen-page[data-page-offset="0"]',seg).length){
+      var first=document.createElement('div');
+      first.className='lwwb-sen-page';
+      first.setAttribute('data-page-offset','0');
+      var children=Array.prototype.slice.call(seg.children).filter(function(el){
+        return el.className&&(' '+el.className+' ').indexOf(' se_li ')>=0;
       });
+      if(children.length){
+        children.forEach(function(el){first.appendChild(el);});
+        seg.insertBefore(first,seg.firstChild);
+      }
+    }
+    // 必应首页按钮原来没有 data-offset，补上 0 以便点击返回首页
+    qsa('.b_pag a.sb_pagS').forEach(function(a){
+      if(!a.hasAttribute('data-offset'))a.setAttribute('data-offset','0');
+    });
+
+    function pageOffsets(){
+      return qsa('.lwwb-sen-page',seg).map(function(el){
+        return parseInt(el.getAttribute('data-page-offset'),10)||0;
+      }).sort(function(a,b){return a-b;});
+    }
+    function showOffset(offset){
+      var list=pageOffsets();
+      if(!list.length)return;
+      // 目标页未缓存时落到最近一页，避免点击后例句区变空白
+      var target=list[0];
+      for(var i=0;i<list.length;++i){if(list[i]<=offset)target=list[i];}
+      qsa('.lwwb-sen-page',seg).forEach(function(el){
+        var p=parseInt(el.getAttribute('data-page-offset'),10)||0;
+        setDisplay(el,p===target?'block':'none');
+      });
+      // 必应每页都从 1. 重新编号，这里按 offset 连续编号
+      qsa('.lwwb-sen-page[data-page-offset="'+target+'"] .se_li',seg).forEach(function(item,idx){
+        var n=item.querySelector('.se_n_d');
+        var num=(target+idx+1)+'.';
+        if(n&&n.textContent!==num)n.textContent=num;
+      });
+      // 无缓存的页码按钮隐藏，避免出现点击无响应的死按钮
       qsa('.b_pag a[data-offset]').forEach(function(a){
-        a.className=(parseInt(a.getAttribute('data-offset'),10)||0)===page*perPage
-          ?'sb_pagS b_fpage':'b_primtxt b_primtxt_web linkBtn';
+        var off=parseInt(a.getAttribute('data-offset'),10)||0;
+        var show=list.indexOf(off)>=0;
+        setDisplay(a,show?'':'none');
+        setDisplay(a.parentNode,show?'':'none');
+        setClass(a,off===target?'sb_pagS b_fpage':'b_primtxt b_primtxt_web linkBtn');
       });
+      var next=byId('next_link');
+      if(next){
+        var nextOffset=null;
+        for(var j=0;j<list.length;++j){if(list[j]>target){nextOffset=list[j];break;}}
+        setDisplay(next,nextOffset===null?'none':'');
+        setDisplay(next.parentNode,nextOffset===null?'none':'');
+        if(nextOffset!==null)next.setAttribute('data-nextoffset',String(nextOffset));
+      }
     }
     qsa('.b_pag a[data-offset]').forEach(function(a){
-      ['mousedown','click'].forEach(function(ev){on(a,ev,function(e){
-        e.preventDefault();e.stopPropagation();
-        var offset=parseInt(a.getAttribute('data-offset'),10)||0;
-        showPage(Math.floor(offset/perPage));
-      });});
+      function handle(e){e.preventDefault();e.stopPropagation();showOffset(parseInt(a.getAttribute('data-offset'),10)||0);}
+      on(a,'mousedown',handle);
+      on(a,'click',handle);
     });
     var next=byId('next_link');
-    ['mousedown','click'].forEach(function(ev){on(next,ev,function(e){
-      e.preventDefault();e.stopPropagation();
-      var offset=parseInt(next.getAttribute('data-nextoffset'),10)||0;
-      showPage(Math.floor(offset/perPage));
-    });});
+    if(next){
+      // 下一页按钮只绑 click：showOffset 会更新 data-nextoffset，
+      // 若同时绑 mousedown，一次真实点击会前进两页。
+      on(next,'click',function(e){
+        e.preventDefault();e.stopPropagation();
+        showOffset(parseInt(next.getAttribute('data-nextoffset'),10)||0);
+      });
+    }
+    showOffset(0);
   }
 
   function init(){
@@ -431,8 +481,9 @@ const char* const kInteractionScript = R"JS(
     bindPosFold();
     bindPagination();
   }
+  // 页面内容由宿主一次性注入，不会动态替换；不再使用 MutationObserver 自动重绑，
+  // 避免 init 中的 DOM 调整（如续编例句序号）触发观察器造成无限回调。
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
-  new MutationObserver(init).observe(document.documentElement,{subtree:true,childList:true,attributes:true});
 })();
 )JS";
 

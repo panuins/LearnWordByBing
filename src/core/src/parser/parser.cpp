@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <exception>
 #include <string>
 #include <utility>
 #include <vector>
@@ -499,7 +500,152 @@ std::string buildDefinitionsJson(const GumboNode* root) {
     return out.empty() ? "{}" : out.dump();
 }
 
+// 收集分页链接里的 offset（含 data-nextoffset），供网络层按页抓取例句。
+void collectOffsets(const GumboNode* node, std::vector<int>* offsets) {
+    if (node == nullptr) return;
+    if (node->type == GUMBO_NODE_ELEMENT) {
+        for (const char* name : {"data-offset", "data-nextoffset"}) {
+            const std::string value = trim(attrValue(node, name));
+            if (value.empty()) continue;
+            bool digitsOnly = true;
+            for (char c : value) {
+                if (c < '0' || c > '9') { digitsOnly = false; break; }
+            }
+            if (!digitsOnly) continue;
+            try {
+                const int offset = std::stoi(value);
+                if (offset > 0) offsets->push_back(offset);
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    if (node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_DOCUMENT) {
+        const GumboVector* children = node->type == GUMBO_NODE_ELEMENT
+                                          ? &node->v.element.children
+                                          : &node->v.document.children;
+        for (size_t i = 0; i < children->length; ++i) {
+            collectOffsets(static_cast<const GumboNode*>(children->data[i]), offsets);
+        }
+    }
+}
+
+// 找到与 content[openPos] 处 <div> 配对的 </div> 起始位置；结构不完整返回 npos。
+size_t findMatchingDivClose(const std::string& content, size_t openPos) {
+    int depth = 0;
+    size_t cursor = openPos;
+    while (cursor < content.size()) {
+        const size_t open = content.find("<div", cursor);
+        const size_t close = content.find("</div>", cursor);
+        if (close == std::string::npos) return std::string::npos;
+        if (open != std::string::npos && open < close) {
+            const size_t after = open + 4;
+            if (after < content.size()) {
+                const char c = content[after];
+                if (c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                    const size_t tagEnd = content.find('>', after);
+                    if (tagEnd != std::string::npos && content[tagEnd - 1] != '/') ++depth;
+                }
+            }
+            cursor = after;
+            continue;
+        }
+        --depth;
+        if (depth <= 0) return close;
+        cursor = close + 6;
+    }
+    return std::string::npos;
+}
+
 }  // namespace
+
+std::vector<int> extractSentenceOffsets(const std::string& content) {
+    std::vector<int> offsets;
+    if (content.empty()) return offsets;
+    const std::string wrapped = "<html><body>" + content + "</body></html>";
+    GumboOutput* output = gumbo_parse(wrapped.c_str());
+    if (output == nullptr || output->root == nullptr) {
+        if (output) gumbo_destroy_output(&kGumboDefaultOptions, output);
+        return offsets;
+    }
+    collectOffsets(output->root, &offsets);
+    gumbo_destroy_output(&kGumboDefaultOptions, output);
+    std::sort(offsets.begin(), offsets.end());
+    offsets.erase(std::unique(offsets.begin(), offsets.end()), offsets.end());
+    return offsets;
+}
+
+std::string rewriteSentenceFragment(const std::string& fragment) {
+    if (fragment.empty()) return {};
+    // 必应分页接口只返回例句片段；若误取到完整页面或错误页则跳过，避免重复嵌入整页内容。
+    const std::string lower = toLowerAscii(fragment);
+    if (lower.find("<html") != std::string::npos || lower.find("<body") != std::string::npos ||
+        lower.find("<head") != std::string::npos || fragment.find("class=\"se_li\"") == std::string::npos) {
+        return {};
+    }
+    const std::string wrapped = "<html><body>" + fragment + "</body></html>";
+    GumboOutput* output = gumbo_parse(wrapped.c_str());
+    if (output == nullptr || output->root == nullptr) {
+        if (output) gumbo_destroy_output(&kGumboDefaultOptions, output);
+        return {};
+    }
+    // 分页接口同时返回了重复的分页条（含 #next_link 与 data-offset），
+    // 只保留 .se_li 例句行，避免重复分页控件干扰宿主页面的换页交互。
+    std::vector<const GumboNode*> items;
+    collectByClass(output->root, "se_li", &items);
+    std::string out;
+    for (const GumboNode* item : items) out += serializeNode(item);
+    gumbo_destroy_output(&kGumboDefaultOptions, output);
+    return out;
+}
+
+std::string mergeSentencePages(const std::string& content,
+                               const std::vector<std::pair<int, std::string>>& pages) {
+    if (content.empty() || pages.empty()) return content;
+    // 按 offset 去重并排序，跳过空片段
+    std::vector<std::pair<int, std::string>> sorted;
+    for (const auto& item : pages) {
+        if (item.first <= 0 || item.second.empty()) continue;
+        sorted.push_back(item);
+    }
+    if (sorted.empty()) return content;
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const std::pair<int, std::string>& a, const std::pair<int, std::string>& b) {
+                         return a.first < b.first;
+                     });
+    sorted.erase(std::unique(sorted.begin(), sorted.end(),
+                             [](const std::pair<int, std::string>& a, const std::pair<int, std::string>& b) {
+                                 return a.first == b.first;
+                             }),
+                 sorted.end());
+
+    std::string extra;
+    for (const auto& item : sorted) {
+        extra += "<div class=\"lwwb-sen-page\" data-page-offset=\"" + std::to_string(item.first) +
+                 "\" style=\"display:none\">" + item.second + "</div>";
+    }
+
+    const size_t marker = content.find("id=\"sentenceSeg\"");
+    if (marker != std::string::npos) {
+        const size_t open = content.rfind("<div", marker);
+        const size_t openEnd = content.find('>', marker);
+        if (open != std::string::npos && openEnd != std::string::npos && openEnd > marker) {
+            const size_t close = findMatchingDivClose(content, open);
+            if (close != std::string::npos) {
+                // 必应的分页条 (.b_pag) 位于 #sentenceSeg 内部，把后续页插到分页条之前
+                size_t insertAt = close;
+                const size_t pag = content.find("class=\"b_pag", openEnd);
+                if (pag != std::string::npos && pag < close) {
+                    const size_t pagOpen = content.rfind("<div", pag);
+                    if (pagOpen != std::string::npos && pagOpen > openEnd) insertAt = pagOpen;
+                }
+                std::string out = content;
+                out.insert(insertAt, extra);
+                return out;
+            }
+        }
+    }
+    return content + extra;
+}
 
 ParsedPage parseBingDictHtml(const std::string& html) {
     ParsedPage page;

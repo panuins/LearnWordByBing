@@ -14,6 +14,7 @@ class FakeHttpClient : public HttpClient {
 public:
     int getCount = 0;
     std::string lastUrl;
+    std::vector<std::string> urls;
     HttpResult result;
     std::vector<std::string> downloads;
 
@@ -22,6 +23,7 @@ public:
              std::function<void(HttpResult)> callback) override {
         ++getCount;
         lastUrl = url;
+        urls.push_back(url);
         callback(result);
     }
 

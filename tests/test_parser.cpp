@@ -3,6 +3,8 @@
 #include <nlohmann/json.hpp>
 
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "core/parser/parser.h"
 #include "core/util.h"
@@ -126,6 +128,37 @@ TEST(Parser, OtherSamples) {
         EXPECT_NE(page.wordContent.find("id=\"tgdef\""), std::string::npos) << name;
         EXPECT_NE(page.wordContent.find("id=\"next_link\""), std::string::npos) << name;
     }
+}
+
+TEST(Parser, SentenceOffsetsAndPageFragments) {
+    const ParsedPage page = parseBingDictHtml(loadSample("combination.html"));
+    ASSERT_TRUE(page.valid) << page.error;
+    EXPECT_EQ(extractSentenceOffsets(page.wordContent), (std::vector<int>{10, 20, 30, 40}));
+
+    const std::string fragment =
+        "<div class=\"se_li\"><div class=\"se_n_d\">1.</div>"
+        "<div class=\"se_li1\"><div class=\"sen_en b_regtxt\">"
+        "<a href=\"/dict/search?q=In&amp;FORM=BDVSP6&amp;cc=cn\">In</a></div></div>"
+        "<div class=\"mm_div\"><a class=\"bdsen_audio\" data-mp3link=\"/x.mp3\"></a></div></div>"
+        "<div class=\"b_pag b_cards\"><a id=\"next_link\" data-offset=\"20\" href=\"#\">2</a></div>";
+    const std::string rewritten = rewriteSentenceFragment(fragment);
+    EXPECT_NE(rewritten.find("wordhelper://lookup?word=In"), std::string::npos);
+    EXPECT_EQ(rewritten.find("data-mp3link"), std::string::npos);
+    EXPECT_EQ(rewritten.find("mm_div"), std::string::npos);
+    EXPECT_EQ(rewritten.find("b_pag"), std::string::npos);
+    EXPECT_EQ(rewritten.find("next_link"), std::string::npos);
+    // 误取到完整页面或错误页时不作为分页片段嵌入
+    EXPECT_TRUE(rewriteSentenceFragment(loadSample("jade.html")).empty());
+
+    const std::string merged = mergeSentencePages(page.wordContent, {{10, rewritten}});
+    EXPECT_NE(merged.find("data-page-offset=\"10\""), std::string::npos);
+    EXPECT_NE(merged.find("style=\"display:none\""), std::string::npos);
+    const size_t seg = merged.find("id=\"sentenceSeg\"");
+    const size_t extra = merged.find("data-page-offset=\"10\"");
+    const size_t pag = merged.find("class=\"b_pag");
+    EXPECT_LT(seg, extra);
+    EXPECT_LT(extra, pag);
+    EXPECT_EQ(extractSentenceOffsets(merged), (std::vector<int>{10, 20, 30, 40}));
 }
 
 TEST(Parser, EmptyInput) {

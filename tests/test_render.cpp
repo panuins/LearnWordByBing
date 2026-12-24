@@ -129,6 +129,22 @@ TEST(Render, StripsLegacySentenceFiltersFromCachedContent) {
     EXPECT_TRUE(contains(html, "A jade stone."));
 }
 
+// 样例区换页脚本：按事件类型绑定（mousedown/click 都要生效），
+// 并支持缓存中预存的 offset 分页容器与首页按钮补 data-offset。
+TEST(Render, InteractionScriptSupportsSentencePagination) {
+    const std::string script = dictionaryInteractionScript();
+    EXPECT_TRUE(contains(script, "'__lwwbBound_'+ev"));
+    EXPECT_TRUE(contains(script, "data-page-offset"));
+    EXPECT_TRUE(contains(script, "a.sb_pagS"));
+    EXPECT_TRUE(contains(script, "data-nextoffset"));
+    EXPECT_TRUE(contains(script, "on(a,'mousedown',handle)"));
+    EXPECT_TRUE(contains(script, "on(a,'click',handle)"));
+    EXPECT_TRUE(contains(script, "on(next,'click',function(e)"));
+    EXPECT_EQ(script.find("on(next,'mousedown'"), std::string::npos);
+    EXPECT_EQ(script.find("el.__lwwbBound=true"), std::string::npos);
+    EXPECT_EQ(script.find("new MutationObserver"), std::string::npos);
+}
+
 TEST(Render, PrefersCachedAudio) {
     TempDir dir;
     FakePlatform platform(dir);

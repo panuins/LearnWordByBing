@@ -60,9 +60,11 @@ TEST(WordService, DailyRequestCacheAndReview) {
     EXPECT_NE(entry->phoneticJson.find("dʒeɪd"), std::string::npos);
     EXPECT_FALSE(entry->definitionsJson.empty());
     EXPECT_NE(entry->wordContent.find("wordhelper://lookup?word="), std::string::npos);
-    EXPECT_EQ(platform.client_.getCount, 1);
-    EXPECT_EQ(platform.client_.lastUrl,
-              "https://www.bing.com/dict/search?q=jade");
+    // 主页面 1 次请求 + 样例区 4 个分页各 1 次请求
+    EXPECT_EQ(platform.client_.getCount, 5);
+    EXPECT_EQ(platform.client_.urls[0], "https://www.bing.com/dict/search?q=jade");
+    EXPECT_EQ(platform.client_.urls[1],
+              "https://cn.bing.com/dict/service?q=jade&offset=10&dtype=sen");
     EXPECT_FALSE(platform.client_.downloads.empty());  // 音标音频自动缓存
 
     // 音标文本 JSON 存于 cache.db，不再单独写 JSON 文件
@@ -74,7 +76,7 @@ TEST(WordService, DailyRequestCacheAndReview) {
                        entry = std::move(e);
                        error = std::move(err);
                    });
-    EXPECT_EQ(platform.client_.getCount, 1);
+    EXPECT_EQ(platform.client_.getCount, 5);
     ASSERT_TRUE(entry.has_value()) << error;
 
     // 复习与注解都不触发网络
@@ -99,7 +101,7 @@ TEST(WordService, DailyRequestCacheAndReview) {
     EXPECT_TRUE(summaries[0].cached);
     EXPECT_NE(summaries[0].html.find("jade"), std::string::npos);
     EXPECT_NE(summaries[0].html.find("wordhelper://lookup?word="), std::string::npos);
-    EXPECT_EQ(platform.client_.getCount, 1);
+    EXPECT_EQ(platform.client_.getCount, 5);
 
     service.saveNote("jade", "", &error);
     summaries = service.reviewList(&error);
@@ -115,7 +117,7 @@ TEST(WordService, DailyRequestCacheAndReview) {
                        entry = std::move(e);
                        error = std::move(err);
                    });
-    EXPECT_EQ(platform.client_.getCount, 2);
+    EXPECT_EQ(platform.client_.getCount, 10);
     ASSERT_TRUE(entry.has_value()) << error;
 }
 

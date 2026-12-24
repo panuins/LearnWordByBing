@@ -2,6 +2,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -17,6 +20,12 @@ using json = nlohmann::json;
 
 std::string bingSearchUrl(const std::string& word) {
     return "https://www.bing.com/dict/search?q=" + urlEncode(word);
+}
+
+// 必应样例区分页接口（返回 10 条 .se_li 片段，序号每次从 1 重新编号）。
+std::string bingSentenceUrl(const std::string& word, int offset) {
+    return "https://cn.bing.com/dict/service?q=" + urlEncode(word) +
+           "&offset=" + std::to_string(offset) + "&dtype=sen";
 }
 
 std::vector<std::pair<std::string, std::string>> requestHeaders() {
@@ -125,20 +134,72 @@ void WordService::lookup(
                 return;
             }
 
-            std::string saveError;
-            if (!cacheDb_.upsertWord(word, page.phoneticJson, page.definitionsJson,
-                                     page.wordContent, requestedAt, &saveError)) {
-                callback(std::nullopt, "写入缓存失败：" + saveError);
+            std::function<void(const std::vector<std::pair<int, std::string>>&)> finishLookup =
+                [this, word, requestedAt, page, callback, useLocalCache](
+                    const std::vector<std::pair<int, std::string>>& sentencePages) mutable {
+                if (!sentencePages.empty()) {
+                    page.wordContent = mergeSentencePages(page.wordContent, sentencePages);
+                }
+                std::string saveError;
+                if (!cacheDb_.upsertWord(word, page.phoneticJson, page.definitionsJson,
+                                         page.wordContent, requestedAt, &saveError)) {
+                    callback(std::nullopt, "写入缓存失败：" + saveError);
+                    return;
+                }
+
+                cacheAudioAsync(word, page.phonetics);
+                auto entry = loadEntry(word, &saveError);
+                if (!entry.has_value()) {
+                    callback(std::nullopt, "读取缓存失败：" + saveError);
+                    return;
+                }
+                callback(std::move(entry), "");
+            };
+
+            // 必应主页面只带第一页 10 条例句；按分页链接抓取其余页并写入同一份缓存，
+            // 这样桌面/Android 的 Web 视图无需发起额外网络请求即可换页，复习时也可离线换页。
+            const std::vector<int> offsets = extractSentenceOffsets(page.wordContent);
+            if (offsets.empty()) {
+                finishLookup({});
                 return;
             }
 
-            cacheAudioAsync(word, page.phonetics);
-            auto entry = loadEntry(word, &saveError);
-            if (!entry.has_value()) {
-                callback(std::nullopt, "读取缓存失败：" + saveError);
-                return;
+            struct SentenceFetchState {
+                std::mutex mutex;
+                size_t remaining = 0;
+                std::vector<std::pair<int, std::string>> fragments;
+            };
+            auto state = std::make_shared<SentenceFetchState>();
+            state->remaining = offsets.size();
+            for (int offset : offsets) {
+                context_.httpClient().get(
+                    bingSentenceUrl(word, offset), requestHeaders(),
+                    [this, offset, state, finishLookup](HttpResult pageResult) {
+                        std::string fragment;
+                        if (pageResult.error.empty() && pageResult.statusCode >= 200 &&
+                            pageResult.statusCode < 300) {
+                            fragment = rewriteSentenceFragment(pageResult.body);
+                        } else {
+                            context_.log(
+                                LogLevel::Warning,
+                                "例句分页抓取失败 offset=" + std::to_string(offset) + "：" +
+                                    (pageResult.error.empty()
+                                         ? "HTTP " + std::to_string(pageResult.statusCode)
+                                         : pageResult.error));
+                        }
+                        bool done = false;
+                        std::vector<std::pair<int, std::string>> fragments;
+                        {
+                            std::lock_guard<std::mutex> lock(state->mutex);
+                            if (!fragment.empty()) {
+                                state->fragments.emplace_back(offset, std::move(fragment));
+                            }
+                            done = (--state->remaining == 0);
+                            if (done) fragments = state->fragments;
+                        }
+                        if (done) finishLookup(fragments);
+                    });
             }
-            callback(std::move(entry), "");
         });
 }
 
