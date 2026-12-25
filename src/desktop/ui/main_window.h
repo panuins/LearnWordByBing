@@ -12,6 +12,9 @@ class MainWindow : public QMainWindow, private Ui::MainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr);
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private slots:
     void onLookup();
     void onRefresh();
@@ -25,6 +28,8 @@ private slots:
     void onReviewItemClicked(QListWidgetItem* item);
 
 private:
+    void applyWordEditImePreference();
+
     QString currentLookupWord() const;
     QString currentReviewWord() const;
     void showReviewRow(int row);
@@ -33,4 +38,5 @@ private:
     QStringList m_reviewWords;
     QStringList m_reviewNotes;
     QStringList m_reviewHtmls;
+    bool m_wordEditImeSwitchedToChinese = false;
 };

@@ -29,5 +29,5 @@ target_link_libraries(desktop PRIVATE
     core
 )
 if(WIN32)
-    target_link_libraries(desktop PRIVATE dbghelp)
+    target_link_libraries(desktop PRIVATE dbghelp imm32)
 endif()
