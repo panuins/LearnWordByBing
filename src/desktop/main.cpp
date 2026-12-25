@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QWebEngineProfile>
 
 #include "crash_dump.h"
 #include "ui/main_window.h"
@@ -10,5 +11,7 @@ int main(int argc, char* argv[]) {
 
     MainWindow window;
     window.show();
-    return app.exec();
+    const int rc = app.exec();
+    QWebEngineProfile::defaultProfile()->setUrlRequestInterceptor(nullptr);
+    return rc;
 }
