@@ -189,4 +189,38 @@ std::string renderHtml(const WordEntry& entry, const PlatformContext& context) {
     return html;
 }
 
+std::string renderErrorHtml(const std::string& word, const std::string& detail) {
+    std::string html;
+    html.reserve(2048);
+    html += "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">";
+    html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+    html += "<title>查询失败</title>";
+    html += "<style>"
+            "html,body{margin:0;padding:0;min-height:100%;background:#f6f8fb;}"
+            "body{min-height:100vh;box-sizing:border-box;display:flex;align-items:center;"
+            "justify-content:center;padding:24px;color:#253241;"
+            "font-family:\"Segoe UI\",\"Microsoft YaHei\",\"PingFang SC\",\"Noto Sans CJK SC\","
+            "\"Helvetica Neue\",Arial,sans-serif;-webkit-font-smoothing:antialiased;}"
+            ".lwwb-error-card{box-sizing:border-box;width:100%;max-width:520px;padding:36px 32px;"
+            "background:#fff;border:1px solid #e6ebf2;border-radius:12px;"
+            "box-shadow:0 8px 28px rgba(24,54,96,.06);text-align:center;}"
+            ".lwwb-error-mark{display:inline-flex;align-items:center;justify-content:center;"
+            "width:48px;height:48px;border-radius:50%;background:#fdf0ee;color:#d94f3d;"
+            "font-size:26px;font-weight:700;line-height:1;}"
+            ".lwwb-error-title{margin:18px 0 8px;font-size:20px;font-weight:600;line-height:1.6;"
+            "letter-spacing:.2px;color:#1f2d3d;overflow-wrap:anywhere;}"
+            ".lwwb-error-word{color:#c83e2b;font-weight:700;}"
+            ".lwwb-error-detail{margin:0;font-size:14px;line-height:1.7;color:#7a8796;"
+            "overflow-wrap:anywhere;}"
+            "</style></head><body><main class=\"lwwb-error-card\">";
+    html += "<div class=\"lwwb-error-mark\" aria-hidden=\"true\">!</div>";
+    html += "<h1 class=\"lwwb-error-title\">查询<span class=\"lwwb-error-word\">" +
+            escapeHtml(word) + "</span>失败，请确保拼写正确。</h1>";
+    if (!detail.empty()) {
+        html += "<p class=\"lwwb-error-detail\">" + escapeHtml(detail) + "</p>";
+    }
+    html += "</main></body></html>";
+    return html;
+}
+
 }  // namespace WordHelper

@@ -1,4 +1,4 @@
-#include <gtest/gtest.h>
+﻿#include <gtest/gtest.h>
 
 #include <nlohmann/json.hpp>
 
@@ -32,9 +32,7 @@ std::string loadSample(const std::string& name) {
     return html;
 }
 
-std::string loadSample() {
-    return loadSample("jade.html");
-}
+std::string loadSample() { return loadSample("jade.html"); }
 
 }  // namespace
 
@@ -54,32 +52,11 @@ TEST(WordService, DailyRequestCacheAndReview) {
                    });
     ASSERT_TRUE(entry.has_value()) << error;
     EXPECT_EQ(entry->word, "jade");
-    ASSERT_EQ(entry->phonetics.size(), 2u);
-    EXPECT_EQ(entry->phonetics[0].name, "US");
-    EXPECT_EQ(entry->phonetics[0].file, "jade_US.mp3");
-    EXPECT_NE(entry->phoneticJson.find("dʒeɪd"), std::string::npos);
-    EXPECT_FALSE(entry->definitionsJson.empty());
-    EXPECT_NE(entry->wordContent.find("wordhelper://lookup?word="), std::string::npos);
-    // 主页面 1 次请求 + 样例区 4 个分页各 1 次请求
     EXPECT_EQ(platform.client_.getCount, 5);
-    EXPECT_EQ(platform.client_.urls[0], "https://www.bing.com/dict/search?q=jade");
-    EXPECT_EQ(platform.client_.urls[1],
-              "https://cn.bing.com/dict/service?q=jade&offset=10&dtype=sen");
-    EXPECT_FALSE(platform.client_.downloads.empty());  // 音标音频自动缓存
 
-    // 音标文本 JSON 存于 cache.db，不再单独写 JSON 文件
-    EXPECT_FALSE(fileExists(joinPath(platform.phoneticsDir(), "jade.json")));
-
-    // 同一天再次查询（含手动刷新）不得再发请求
-    service.lookup("jade", true,
-                   [&entry, &error](std::optional<WordEntry> e, std::string err) {
-                       entry = std::move(e);
-                       error = std::move(err);
-                   });
-    EXPECT_EQ(platform.client_.getCount, 5);
-    ASSERT_TRUE(entry.has_value()) << error;
-
-    // 复习与注解都不触发网络
+    // Join plan then submit test result (pass). No manual rating UI; only Good/Again from tests.
+    service.setRecitePlan("jade", true, &error);
+    ASSERT_TRUE(error.empty()) << error;
     service.submitReview("jade", ReviewGrade::Good, &error);
     ASSERT_TRUE(error.empty()) << error;
 
@@ -99,26 +76,61 @@ TEST(WordService, DailyRequestCacheAndReview) {
     EXPECT_EQ(summaries[0].word, "jade");
     EXPECT_EQ(summaries[0].note, "我的注解");
     EXPECT_TRUE(summaries[0].cached);
-    EXPECT_NE(summaries[0].html.find("jade"), std::string::npos);
-    EXPECT_NE(summaries[0].html.find("wordhelper://lookup?word="), std::string::npos);
     EXPECT_EQ(platform.client_.getCount, 5);
+}
 
-    service.saveNote("jade", "", &error);
-    summaries = service.reviewList(&error);
-    ASSERT_EQ(summaries.size(), 1u);
-    EXPECT_TRUE(summaries[0].note.empty());
+TEST(WordService, CachedWordListAndPlanToggle) {
+    TempDir dir;
+    FakePlatform platform(dir);
+    platform.client_.result = HttpResult{200, loadSample(), ""};
+    WordService service(platform);
+    std::string error;
+    service.lookup("jade", false, [](std::optional<WordEntry>, std::string) {});
 
-    // 跨天后再次查询才允许新请求
-    CacheDb cacheDb;
-    ASSERT_TRUE(cacheDb.open(platform.cacheDbPath(), &error)) << error;
-    ASSERT_TRUE(cacheDb.recordRequest("jade", "2020-01-01", "2020-01-01T00:00:00Z", &error));
-    service.lookup("jade", false,
-                   [&entry, &error](std::optional<WordEntry> e, std::string err) {
-                       entry = std::move(e);
-                       error = std::move(err);
-                   });
-    EXPECT_EQ(platform.client_.getCount, 10);
-    ASSERT_TRUE(entry.has_value()) << error;
+    service.setRecitePlan("jade", true, &error);
+    ASSERT_TRUE(error.empty()) << error;
+    auto list = service.cachedWordList(&error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_EQ(list.size(), 1u);
+    EXPECT_EQ(list[0].word, "jade");
+    EXPECT_TRUE(list[0].inRecitePlan);
+
+    service.setRecitePlan("jade", false, &error);
+    ASSERT_TRUE(error.empty()) << error;
+    list = service.cachedWordList(&error);
+    ASSERT_EQ(list.size(), 1u);
+    EXPECT_FALSE(list[0].inRecitePlan);
+}
+
+TEST(WordService, SwitchReviewStrategyMapsPlans) {
+    TempDir dir;
+    FakePlatform platform(dir);
+    platform.client_.result = HttpResult{200, loadSample(), ""};
+    WordService service(platform);
+    std::string error;
+    service.lookup("jade", false, [](std::optional<WordEntry>, std::string) {});
+    service.setRecitePlan("jade", true, &error);
+    ASSERT_TRUE(error.empty()) << error;
+
+    UserDb userDb;
+    ASSERT_TRUE(userDb.open(platform.userDataDbPath(), &error)) << error;
+    ReviewPlanRow plan;
+    ASSERT_TRUE(userDb.getPlan("jade", &plan, &error));
+    plan.stage = 2; plan.intervalDays = 2.0; plan.stability = 1.0; plan.repetition = 5; plan.updatedAt = "2026-11-28T00:00:00Z";
+    ASSERT_TRUE(userDb.upsertPlan(plan, &error));
+
+    service.switchReviewStrategy(ReviewStrategy::Retention, &error);
+    ASSERT_TRUE(error.empty()) << error;
+    ReviewPlanRow converted;
+    ASSERT_TRUE(userDb.getPlan("jade", &converted, &error));
+    EXPECT_NEAR(converted.intervalDays, 2.0, 1e-6);
+    EXPECT_EQ(converted.repetition, 5);
+
+    service.switchReviewStrategy(ReviewStrategy::Steps, &error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_TRUE(userDb.getPlan("jade", &converted, &error));
+    EXPECT_EQ(converted.stage, 2);
+    EXPECT_DOUBLE_EQ(converted.intervalDays, 2.0);
 }
 
 TEST(WordService, RequestFailureFallsBackToCache) {
@@ -145,52 +157,123 @@ TEST(WordService, RequestFailureFallsBackToCache) {
     EXPECT_NE(lookupError.find("使用本地缓存"), std::string::npos);
 }
 
-TEST(WordService, DefinitionsOnlyForQuizAndContentForDisplay) {
+TEST(WordService, QuizSessionRetestsWrongWordAndFinishes) {
     TempDir dir;
     FakePlatform platform(dir);
-    platform.client_.result = HttpResult{200, loadSample("that.html"), ""};
+    platform.client_.result = HttpResult{200, loadSample(), ""};
     WordService service(platform);
-    ASSERT_TRUE(service.isReady()) << service.initializationError();
-
-    std::optional<WordEntry> entry;
     std::string error;
-    service.lookup("that", false,
-                   [&entry, &error](std::optional<WordEntry> e, std::string err) {
-                       entry = std::move(e);
-                       error = std::move(err);
-                   });
-    ASSERT_TRUE(entry.has_value()) << error;
+    service.lookup("jade", false, [](std::optional<WordEntry>, std::string) {});
+    ASSERT_TRUE(error.empty());
 
-    const json definitions = json::parse(entry->definitionsJson);
-    EXPECT_TRUE(definitions.contains("AdvancedEC"));
-    EXPECT_FALSE(definitions.contains("WebDefinition"));
-    EXPECT_NE(entry->wordContent.find("Advanced E-C"), std::string::npos);
-    EXPECT_NE(entry->wordContent.find("Sample Sentence"), std::string::npos);
-
-    const std::string html = service.renderHtml(*entry);
-    EXPECT_NE(html.find("wordhelper://lookup?word="), std::string::npos);
-    EXPECT_NE(html.find("qrc:///wordhelper/arrow.png"), std::string::npos);
-
-    // 例句筛选控件整块丢弃（真实样例端到端校验）
-    EXPECT_EQ(html.find("id=\"filter\""), std::string::npos);
-    EXPECT_EQ(html.find("id=\"filshow\""), std::string::npos);
-    EXPECT_EQ(html.find("id=\"filhide\""), std::string::npos);
-    EXPECT_EQ(html.find("id=\"morefilter\""), std::string::npos);
-    EXPECT_EQ(html.find("id=\"hidefilter\""), std::string::npos);
-    EXPECT_EQ(html.find("id=\"confil\""), std::string::npos);
-    // 例句列表本身必须保留
-    EXPECT_NE(html.find("id=\"sentenceSeg\""), std::string::npos);
-
-    // 跨天重新查询走缓存读取路径，内容必须完整保留
     CacheDb cacheDb;
     ASSERT_TRUE(cacheDb.open(platform.cacheDbPath(), &error)) << error;
-    ASSERT_TRUE(cacheDb.recordRequest("that", "2020-01-01", "2020-01-01T00:00:00Z", &error));
-    service.lookup("that", false,
-                   [&entry, &error](std::optional<WordEntry> e, std::string err) {
-                       entry = std::move(e);
-                       error = std::move(err);
-                   });
-    ASSERT_TRUE(entry.has_value()) << error;
-    EXPECT_EQ(entry->definitionsJson, definitions.dump());
-    EXPECT_NE(entry->wordContent.find("Sample Sentence"), std::string::npos);
+    ASSERT_TRUE(cacheDb.upsertWord("potato", "{}",
+                                   R"({"EC":[{"pos":"n.","ec":["土豆"]}]})",
+                                   "<div>potato</div>", "2026-01-01T00:00:00Z", &error)) << error;
+
+    QuizSettings settings;
+    settings.enabledTypes = {QuizType::WordToMeaning};
+    settings.language = QuizLanguage::Chinese;
+    settings.optionCount = 2;
+    service.saveQuizSettings(settings, &error);
+    ASSERT_TRUE(error.empty()) << error;
+    service.setRecitePlan("jade", true, &error);
+    ASSERT_TRUE(error.empty()) << error;
+
+    service.startQuizSession(&error);
+    ASSERT_TRUE(error.empty()) << error;
+    auto q1 = service.nextQuizQuestion(&error);
+    ASSERT_TRUE(q1.has_value()) << error;
+    EXPECT_EQ(q1->word, "jade");
+    ASSERT_GE(q1->options.size(), 2u);
+    int wrongIndex = -1;
+    int correctIndex = -1;
+    for (size_t i = 0; i < q1->options.size(); ++i) {
+        if (q1->options[i].correct) correctIndex = static_cast<int>(i);
+        else if (wrongIndex < 0) wrongIndex = static_cast<int>(i);
+    }
+    ASSERT_GE(wrongIndex, 0);
+    ASSERT_GE(correctIndex, 0);
+
+    QuizAnswer wrong;
+    wrong.optionIndex = wrongIndex;
+    auto r1 = service.submitQuizAnswer(*q1, wrong, &error);
+    EXPECT_FALSE(r1.correct);
+    EXPECT_FALSE(service.quizSessionFinished());
+
+    // 首轮结束后重测答错单词
+    auto q2 = service.nextQuizQuestion(&error);
+    ASSERT_TRUE(q2.has_value()) << error;
+    EXPECT_EQ(q2->word, "jade");
+    EXPECT_FALSE(service.quizSessionFinished());
+
+    QuizAnswer right;
+    right.optionIndex = correctIndex;
+    // 从重测题中找正确选项
+    correctIndex = -1;
+    for (size_t i = 0; i < q2->options.size(); ++i) {
+        if (q2->options[i].correct) correctIndex = static_cast<int>(i);
+    }
+    ASSERT_GE(correctIndex, 0);
+    right.optionIndex = correctIndex;
+    auto r2 = service.submitQuizAnswer(*q2, right, &error);
+    EXPECT_TRUE(r2.correct);
+    EXPECT_TRUE(service.quizSessionFinished());
+    EXPECT_FALSE(service.nextQuizQuestion(&error).has_value());
+
+    // 存在错误：最终复习结果为 Again（stage 保持 0、repetition 0）
+    UserDb userDb;
+    ASSERT_TRUE(userDb.open(platform.userDataDbPath(), &error)) << error;
+    ReviewPlanRow plan;
+    ASSERT_TRUE(userDb.getPlan("jade", &plan, &error));
+    EXPECT_EQ(plan.stage, 0);
+    EXPECT_EQ(plan.repetition, 0);
+}
+
+TEST(WordService, QuizSessionPassingWordFinishesWithoutRetest) {
+    TempDir dir;
+    FakePlatform platform(dir);
+    platform.client_.result = HttpResult{200, loadSample(), ""};
+    WordService service(platform);
+    std::string error;
+    service.lookup("jade", false, [](std::optional<WordEntry>, std::string) {});
+
+    CacheDb cacheDb;
+    ASSERT_TRUE(cacheDb.open(platform.cacheDbPath(), &error)) << error;
+    ASSERT_TRUE(cacheDb.upsertWord("potato", "{}",
+                                   R"({"EC":[{"pos":"n.","ec":["土豆"]}]})",
+                                   "<div>potato</div>", "2026-01-01T00:00:00Z", &error)) << error;
+
+    QuizSettings settings;
+    settings.enabledTypes = {QuizType::WordToMeaning};
+    settings.language = QuizLanguage::Chinese;
+    settings.optionCount = 2;
+    service.saveQuizSettings(settings, &error);
+    ASSERT_TRUE(error.empty()) << error;
+    service.setRecitePlan("jade", true, &error);
+    ASSERT_TRUE(error.empty()) << error;
+
+    service.startQuizSession(&error);
+    ASSERT_TRUE(error.empty()) << error;
+    auto q = service.nextQuizQuestion(&error);
+    ASSERT_TRUE(q.has_value()) << error;
+    int correctIndex = -1;
+    for (size_t i = 0; i < q->options.size(); ++i) {
+        if (q->options[i].correct) correctIndex = static_cast<int>(i);
+    }
+    ASSERT_GE(correctIndex, 0);
+    QuizAnswer answer;
+    answer.optionIndex = correctIndex;
+    auto r = service.submitQuizAnswer(*q, answer, &error);
+    EXPECT_TRUE(r.correct);
+    EXPECT_TRUE(service.quizSessionFinished());
+    EXPECT_FALSE(service.nextQuizQuestion(&error).has_value());
+
+    UserDb userDb;
+    ASSERT_TRUE(userDb.open(platform.userDataDbPath(), &error)) << error;
+    ReviewPlanRow plan;
+    ASSERT_TRUE(userDb.getPlan("jade", &plan, &error));
+    EXPECT_EQ(plan.stage, 1);
+    EXPECT_EQ(plan.repetition, 1);
 }

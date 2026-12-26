@@ -1,4 +1,4 @@
-#include "core/database/cache_db.h"
+﻿#include "core/database/cache_db.h"
 
 namespace WordHelper {
 namespace {
@@ -168,6 +168,26 @@ bool CacheDb::upsertWord(const std::string& word, const std::string& phonetic,
         return false;
     }
     return db_.commit(error);
+}
+
+bool CacheDb::listWords(std::vector<CachedWordRow>* rows, std::string* error) const {
+    if (rows == nullptr) return false;
+    rows->clear();
+    Stmt stmt(db_.raw(),
+              "SELECT word, definitions, phonetic, tick FROM words ORDER BY tick DESC, word ASC;");
+    while (stmt.step()) {
+        CachedWordRow row;
+        row.word = stmt.columnText(0);
+        row.definitions = stmt.columnText(1);
+        row.phonetic = stmt.columnText(2);
+        row.tick = stmt.columnText(3);
+        rows->push_back(std::move(row));
+    }
+    if (stmt.failed()) {
+        if (error) *error = stmt.error();
+        return false;
+    }
+    return true;
 }
 
 }  // namespace WordHelper

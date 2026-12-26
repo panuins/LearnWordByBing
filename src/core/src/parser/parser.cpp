@@ -1,4 +1,4 @@
-#include "core/parser/parser.h"
+﻿#include "core/parser/parser.h"
 
 #include <algorithm>
 #include <cctype>
@@ -417,7 +417,11 @@ void appendDefinitionItems(const GumboNode* root, const char* rootId, const char
                     if (text.empty()) continue;
                     json item = json::object();
                     if (!pos.empty()) item["pos"] = pos;
-                    if (isEe) item["ee"] = text; else item["ec"] = text;
+                    if (isEe) {
+                        item["ee"] = text;
+                    } else {
+                        item["ec"] = json::array({text});
+                    }
                     arr.push_back(item);
                 }
                 continue;
@@ -430,12 +434,53 @@ void appendDefinitionItems(const GumboNode* root, const char* rootId, const char
                 if (text.empty()) continue;
                 json item = json::object();
                 if (!pos.empty()) item["pos"] = pos;
-                item["ec"] = text;
+                item["ec"] = json::array({text});
                 arr.push_back(item);
             }
         }
     }
     if (!arr.empty()) (*out)[key] = arr;
+}
+
+std::vector<std::string> splitMeaningText(const std::string& text) {
+    std::vector<std::string> out;
+    std::string current;
+    int paren = 0;
+    int bracket = 0;
+    auto flush = [&]() {
+        const std::string t = trim(current);
+        if (!t.empty()) out.push_back(t);
+        current.clear();
+    };
+    for (size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (text.compare(i, std::string("（").size(), "（") == 0) { ++paren; current += "（"; i += std::string("（").size() - 1; continue; }
+        if (text.compare(i, std::string("）").size(), "）") == 0) { if (paren > 0) --paren; current += "）"; i += std::string("）").size() - 1; continue; }
+        if (text.compare(i, std::string("【").size(), "【") == 0) { ++bracket; current += "【"; i += std::string("【").size() - 1; continue; }
+        if (text.compare(i, std::string("】").size(), "】") == 0) { if (bracket > 0) --bracket; current += "】"; i += std::string("】").size() - 1; continue; }
+        if (c == '(') { ++paren; current.push_back(static_cast<char>(c)); continue; }
+        if (c == ')') { if (paren > 0) --paren; current.push_back(static_cast<char>(c)); continue; }
+        if (c == '[') { ++bracket; current.push_back(static_cast<char>(c)); continue; }
+        if (c == ']') { if (bracket > 0) --bracket; current.push_back(static_cast<char>(c)); continue; }
+        const bool isSemi = (c == ';') || (text.compare(i, std::string("；").size(), "；") == 0);
+        if (isSemi && paren == 0 && bracket == 0) {
+            flush();
+            if (c != ';') i += std::string("；").size() - 1;
+            continue;
+        }
+        current.push_back(static_cast<char>(c));
+    }
+    flush();
+    if (out.empty() && !trim(text).empty()) out.push_back(trim(text));
+    return out;
+}
+
+json splitEcTexts(const std::vector<std::string>& parts) {
+    json arr = json::array();
+    for (const auto& part : parts) {
+        for (const auto& s : splitMeaningText(part)) arr.push_back(s);
+    }
+    return arr;
 }
 
 void parseAdvancedEc(const GumboNode* root, json* out) {
@@ -459,15 +504,12 @@ void parseAdvancedEc(const GumboNode* root, json* out) {
             std::vector<const GumboNode*> vals;
             collectByClass(row, "bil", &bils);
             collectByClass(row, "val", &vals);
-            std::string ec;
+            std::vector<std::string> ecParts;
             std::string ee;
             // Advanced E-C：.bil 为中文释义，.val 为英文解释；纯文本供复习出题。
             for (const GumboNode* n : bils) {
                 const std::string t = normalizeText(nodeText(n));
-                if (!t.empty()) {
-                    if (!ec.empty()) ec += " ";
-                    ec += t;
-                }
+                if (!t.empty()) ecParts.push_back(t);
             }
             for (const GumboNode* n : vals) {
                 const std::string t = normalizeText(nodeText(n));
@@ -476,10 +518,11 @@ void parseAdvancedEc(const GumboNode* root, json* out) {
                     ee += t;
                 }
             }
-            if (ee.empty() && ec.empty()) continue;
+            const json ecArr = splitEcTexts(ecParts);
+            if (ee.empty() && ecArr.empty()) continue;
             json item = json::object();
             if (!pos.empty()) item["pos"] = pos;
-            if (!ec.empty()) item["ec"] = ec;
+            if (!ecArr.empty()) item["ec"] = ecArr;
             if (!ee.empty()) item["ee"] = ee;
             arr.push_back(item);
         }
@@ -682,3 +725,4 @@ ParsedPage parseBingDictHtml(const std::string& html) {
 }
 
 }  // namespace WordHelper
+

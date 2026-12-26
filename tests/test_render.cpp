@@ -145,6 +145,21 @@ TEST(Render, InteractionScriptSupportsSentencePagination) {
     EXPECT_EQ(script.find("new MutationObserver"), std::string::npos);
 }
 
+// 查询失败页：主文案清晰、字号与配色可读，且对用户输入做 HTML 转义，不加载远程资源。
+TEST(Render, ErrorPageShowsMessageAndEscapesWord) {
+    const std::string html = renderErrorHtml("ja<de>&\"", "请求失败：HTTP 404");
+    EXPECT_TRUE(contains(html, "<!DOCTYPE html>"));
+    EXPECT_TRUE(contains(html, "<title>查询失败</title>"));
+    EXPECT_TRUE(contains(html, "<span class=\"lwwb-error-word\">ja&lt;de&gt;&amp;&quot;</span>失败，请确保拼写正确。"));
+    EXPECT_TRUE(contains(html, "请求失败：HTTP 404"));
+    EXPECT_TRUE(contains(html, "font-family:"));
+    EXPECT_TRUE(contains(html, "Microsoft YaHei"));
+    EXPECT_FALSE(contains(html, "ja<de>&\""));
+    EXPECT_EQ(html.find("http://"), std::string::npos);
+    EXPECT_EQ(html.find("https://"), std::string::npos);
+    EXPECT_EQ(html.find("<script"), std::string::npos);
+}
+
 TEST(Render, PrefersCachedAudio) {
     TempDir dir;
     FakePlatform platform(dir);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <iostream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,7 +59,10 @@ public:
         }
         return "file:///" + path;
     }
-    void log(LogLevel, const std::string&) const override {}
+    void log(LogLevel, const std::string& message) const override {
+        // 测试运行时把 core 输出打印到 stdout，便于人工核对出题内容
+        std::cout << message << std::flush;
+    }
     HttpClient& httpClient() const override { return client_; }
 
     mutable FakeHttpClient client_;

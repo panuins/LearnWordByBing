@@ -1,20 +1,11 @@
-add_library(util STATIC src/util.cpp include/core/util.h)
+﻿add_library(util STATIC src/util.cpp include/core/util.h)
 target_include_directories(util PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 add_library(scheduler STATIC
     src/scheduler/review_scheduler.cpp
     include/core/scheduler/review_scheduler.h)
 target_include_directories(scheduler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_compile_definitions(scheduler PUBLIC EBBINGHAUS_STRATEGY=${STRATEGY})
 target_link_libraries(scheduler PUBLIC util)
-
-# 供测试分别验证两种策略：不随应用链接，避免与 scheduler 符号冲突
-add_library(scheduler_retention STATIC EXCLUDE_FROM_ALL
-    src/scheduler/review_scheduler.cpp
-    include/core/scheduler/review_scheduler.h)
-target_include_directories(scheduler_retention PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_compile_definitions(scheduler_retention PUBLIC EBBINGHAUS_STRATEGY=RETENTION)
-target_link_libraries(scheduler_retention PUBLIC util)
 
 add_library(core STATIC
     src/database/db.cpp

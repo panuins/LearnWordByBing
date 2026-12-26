@@ -1,6 +1,7 @@
-#pragma once
+﻿#pragma once
 
 #include <string>
+#include <vector>
 
 #include "core/database/db.h"
 
@@ -10,6 +11,13 @@ struct WordRecord {
     std::string phonetic;     // 音标 JSON
     std::string definitions;  // 释义 JSON（仅复习出题）
     std::string wordContent;  // 页面内容块 HTML
+    std::string tick;
+};
+
+struct CachedWordRow {
+    std::string word;
+    std::string definitions;
+    std::string phonetic;
     std::string tick;
 };
 
@@ -29,6 +37,7 @@ public:
     bool upsertWord(const std::string& word, const std::string& phonetic,
                     const std::string& definitions, const std::string& wordContent,
                     const std::string& tick, std::string* error);
+    bool listWords(std::vector<CachedWordRow>* rows, std::string* error) const;
 
 private:
     Db db_;
